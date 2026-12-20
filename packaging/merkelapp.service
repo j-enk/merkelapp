@@ -1,0 +1,14 @@
+# systemd user service: Merkelapp always running (PC), or on a Raspberry Pi reachable on the network.
+#   cp packaging/merkelapp.service ~/.config/systemd/user/ && systemctl --user enable --now merkelapp
+#   On a Pi that should run without anyone logged in: sudo loginctl enable-linger $USER
+# For network use change ExecStart to: ... -m merkelapp --host 0.0.0.0
+[Unit]
+Description=Merkelapp label printer server
+After=network-online.target
+
+[Service]
+ExecStart=%h/dev/merkelapp/.venv/bin/python -m merkelapp
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Merkelapp
+Comment=Lag og skriv ut etiketter (Brother P-touch)
+Exec=merkelapp --open
+Icon=merkelapp
+Terminal=false
+Categories=Office;Utility;

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "merkelapp"
+version = "0.1.0"
+description = "Label maker for Brother P-touch printers: web interface, SVG labels, direct USB printing"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+dependencies = [
+    "etikettor",          # the printing engine (fork with all tape widths); install with --no-deps (no Qt needed)
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "websockets>=12",
+    "python-multipart",
+    "resvg-py>=0.2",
+    "zxing-cpp>=2.2",
+    "Pillow>=9.1",
+    "qrcode>=7.0",
+    "pyusb>=1.2",
+]
+
+[project.scripts]
+merkelapp = "merkelapp.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["merkelapp*"]
+
+[tool.setuptools.package-data]
+merkelapp = ["web/*", "web/**/*"]
