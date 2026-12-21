@@ -23,7 +23,8 @@ At the very end there is an optional extra about sharing a
 
 1. Open Raspberry Pi Imager and choose **Raspberry Pi OS Lite (64-bit)**. Lite is enough; no desktop is needed.
 2. Click the gear / "Edit settings":
-   - **Hostname:** `merkelapp`. The Pi is then reachable as `merkelapp.local`.
+   - **Hostname:** `skrivere` (Norwegian for "printers"). The Pi is then reachable as `skrivere.local`. Any other name
+     works too, but replace it in the rest of the guide.
    - **Username and password.**
    - **WiFi** (or use a network cable).
    - **Services:** enable **SSH**.
@@ -32,7 +33,7 @@ At the very end there is an optional extra about sharing a
 Log in from the PC:
 
 ```sh
-ssh <username>@merkelapp.local
+ssh <username>@skrivere.local
 ```
 
 ## 2. Install the packages and Merkelapp
@@ -75,11 +76,13 @@ lsusb | grep -i brother          # e.g. "04f9:2062 Brother Industries, Ltd PT-P7
 .venv/bin/merkelapp --host 0.0.0.0
 ```
 
-It prints a link like `http://merkelapp.local:8765/?token=…`. Open the link in the browser on your PC or phone.
+It prints a link like `http://192.168.1.50:8765/?token=…`. Replace the IP address with `skrivere.local`, and open
+`http://skrivere.local:8765/?token=…` in the browser on your PC or phone.
 Merkelapp should show the printer and the tape at the top. Stop it with Ctrl+C.
 
 **The access token:** the first time you open the link on a device, the browser remembers the token. After that
-`http://merkelapp.local:8765/` is enough. The token is stored in `~/.local/share/merkelapp/token`. Delete the file
+`http://skrivere.local:8765/` is enough. The token is remembered for the address you used: if you rename the Pi, open
+the link again with the new name. The token is stored in `~/.local/share/merkelapp/token`. Delete the file
 and restart to make a new one.
 
 **Keep it on the home network:** do not forward port 8765 in the router. The traffic is plain HTTP, so the token is
@@ -110,9 +113,27 @@ sudo systemctl enable --now merkelapp
 journalctl -u merkelapp -n 20        # the link with the token is here
 ```
 
-## 6. Shortcut on the phone
+## 6. Short address: `skrivere.local/merkelapp` (optional)
 
-Open `http://merkelapp.local:8765/` in Chrome (Android) or Safari (iPhone) and choose "Add to Home Screen".
+A small web server (Caddy) on the Pi sends the short address on to Merkelapp:
+
+```sh
+sudo apt install -y caddy
+sudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'
+:80 {
+    redir /merkelapp* http://{host}:8765/
+}
+EOF
+sudo systemctl reload caddy
+```
+
+`http://skrivere.local/merkelapp` then opens Merkelapp, and the address bar shows `skrivere.local:8765` afterwards. The
+command replaces the whole `Caddyfile`; if you already use Caddy for something else, add the lines by hand. If you use
+`ufw`, open port 80 for the home network too.
+
+## 7. Shortcut on the phone
+
+Open `http://skrivere.local:8765/` in Chrome (Android) or Safari (iPhone) and choose "Add to Home Screen".
 
 ## Updating
 
@@ -133,7 +154,7 @@ The fonts used are the fonts **on the Pi**, not on the PC you use the browser fr
 
 | Problem | What to do |
 |---|---|
-| `merkelapp.local` is not found | Use the IP address (`hostname -I` on the Pi). Older Windows sometimes lacks mDNS. |
+| `skrivere.local` is not found | Use the IP address (`hostname -I` on the Pi). Older Windows sometimes lacks mDNS. |
 | "No printer found" | `lsusb` – is it listed? Are you in `plugdev` (`groups`)? Is the udev rule copied? Turn the printer off and on. |
 | "No access to USB" | The udev rule is missing, or you have not logged in again after `usermod`. |
 | The page does not respond | `systemctl status merkelapp` and `journalctl -u merkelapp -n 50`. |
@@ -193,7 +214,17 @@ If `lpinfo` showed another driver name, use that one after `-m`.
 - **iPhone, iPad, Mac and Linux:** "Samsung" appears by itself.
 - **Android:** the built-in "Default Print Service" finds it.
 - **Windows 10/11:** Settings → Printers → Add device. If it is not listed, add it manually with the address
-  `http://merkelapp.local:631/printers/Samsung`.
+  `http://skrivere.local:631/printers/Samsung`.
+
+If you set up the short address in step 6 above, `http://skrivere.local/` can show the list of shared printers. Add the
+last `redir` line to `/etc/caddy/Caddyfile` and run `sudo systemctl reload caddy`:
+
+```
+:80 {
+    redir /merkelapp* http://{host}:8765/
+    redir / http://{host}:631/printers/
+}
+```
 
 ### When something does not work
 
@@ -203,7 +234,7 @@ If `lpinfo` showed another driver name, use that one after `-m`.
 | The job is stuck | `lpstat -t` and `journalctl -u cups -n 50`. |
 | Garbage or nothing is printed | Check that the driver is CLP-325 (`lpstat -l -p Samsung`). |
 | Poor colours | The open driver is weaker on colour than on text. `sudo getweb 325` downloads a colour profile from the web, which you then select in the printer settings in CUPS. |
-| You want the CUPS web page | `sudo usermod -aG lpadmin $USER` on the Pi. Then run `ssh -L 6310:localhost:631 <username>@merkelapp.local` on the PC and open `http://localhost:6310/`. |
+| You want the CUPS web page | `sudo usermod -aG lpadmin $USER` on the Pi. Then run `ssh -L 6310:localhost:631 <username>@skrivere.local` on the PC and open `http://localhost:6310/`. |
 
 ### Other printers
 

@@ -23,7 +23,8 @@ Helt til slutt er det en valgfri ekstradel om å dele en
 
 1. Åpne Raspberry Pi Imager og velg **Raspberry Pi OS Lite (64-bit)**. Lite er nok, for skrivebordet trengs ikke.
 2. Trykk tannhjulet / «Rediger innstillinger»:
-   - **Vertsnavn:** `merkelapp`. Da når du Pi-en på `merkelapp.local`.
+   - **Vertsnavn:** `skrivere`. Da når du Pi-en på `skrivere.local`. Et annet navn går også fint, men bytt det ut i
+     resten av veiledningen.
    - **Brukernavn og passord.**
    - **WiFi** (eller bruk nettverkskabel).
    - **Tjenester:** slå på **SSH**.
@@ -32,7 +33,7 @@ Helt til slutt er det en valgfri ekstradel om å dele en
 Logg inn fra PC-en:
 
 ```sh
-ssh <brukernavn>@merkelapp.local
+ssh <brukernavn>@skrivere.local
 ```
 
 ## 2. Installer programmer og Merkelapp
@@ -76,11 +77,13 @@ lsusb | grep -i brother          # f.eks. «04f9:2062 Brother Industries, Ltd PT
 .venv/bin/merkelapp --host 0.0.0.0
 ```
 
-Den skriver ut en lenke som `http://merkelapp.local:8765/?token=…`. Åpne lenken i nettleseren på PC-en eller mobilen.
+Den skriver ut en lenke som `http://192.168.1.50:8765/?token=…`. Bytt ut IP-adressen med `skrivere.local`, og åpne
+`http://skrivere.local:8765/?token=…` i nettleseren på PC-en eller mobilen.
 Merkelapp skal vise skriveren og tapen øverst. Avslutt med Ctrl+C.
 
 **Tilgangsnøkkelen:** første gang du åpner lenken på en enhet, husker nettleseren nøkkelen. Etter det holder det
-med `http://merkelapp.local:8765/`. Nøkkelen ligger i `~/.local/share/merkelapp/token`. Slett fila og start på nytt
+med `http://skrivere.local:8765/`. Nøkkelen huskes for adressen du brukte: bytter du navn på Pi-en, må lenken åpnes på
+nytt med det nye navnet. Nøkkelen ligger i `~/.local/share/merkelapp/token`. Slett fila og start på nytt
 hvis du vil lage en ny.
 
 **Hold den på hjemmenettet:** ikke videresend port 8765 i ruteren. Trafikken er vanlig HTTP, så nøkkelen er ikke
@@ -111,9 +114,27 @@ sudo systemctl enable --now merkelapp
 journalctl -u merkelapp -n 20        # her står lenken med nøkkelen
 ```
 
-## 6. Snarvei på mobilen
+## 6. Kort adresse: `skrivere.local/merkelapp` (valgfritt)
 
-Åpne `http://merkelapp.local:8765/` i Chrome (Android) eller Safari (iPhone) og velg «Legg til på startskjermen».
+En liten webserver (Caddy) på Pi-en sender den korte adressen videre til Merkelapp:
+
+```sh
+sudo apt install -y caddy
+sudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'
+:80 {
+    redir /merkelapp* http://{host}:8765/
+}
+EOF
+sudo systemctl reload caddy
+```
+
+Da åpner `http://skrivere.local/merkelapp` Merkelapp, og adressefeltet viser etterpå `skrivere.local:8765`. Kommandoen
+erstatter hele `Caddyfile`, så har du brukt Caddy til noe annet, legg linjene til for hånd. Bruker du `ufw`, åpne også
+port 80 for hjemmenettet.
+
+## 7. Snarvei på mobilen
+
+Åpne `http://skrivere.local:8765/` i Chrome (Android) eller Safari (iPhone) og velg «Legg til på startskjermen».
 
 ## Oppdatere
 
@@ -134,7 +155,7 @@ Fontene som brukes, er fontene **på Pi-en**, ikke på PC-en du bruker nettleser
 
 | Problem | Hva du gjør |
 |---|---|
-| `merkelapp.local` finnes ikke | Bruk IP-adressen (`hostname -I` på Pi-en). Eldre Windows mangler noen ganger mDNS. |
+| `skrivere.local` finnes ikke | Bruk IP-adressen (`hostname -I` på Pi-en). Eldre Windows mangler noen ganger mDNS. |
 | «Fant ingen skriver» | `lsusb` – vises den? Er du med i `plugdev` (`groups`)? Er udev-regelen kopiert? Slå skriveren av og på. |
 | «Ingen tilgang til USB» | Udev-regelen mangler, eller du har ikke logget inn på nytt etter `usermod`. |
 | Siden svarer ikke | `systemctl status merkelapp` og `journalctl -u merkelapp -n 50`. |
@@ -192,7 +213,17 @@ Viste `lpinfo` et annet drivernavn, bruk det etter `-m`.
 - **iPhone, iPad, Mac og Linux:** «Samsung» dukker opp av seg selv.
 - **Android:** innebygd «Standard utskriftstjeneste» finner den.
 - **Windows 10/11:** Innstillinger → Skrivere → Legg til enhet. Finnes den ikke der, legg den til manuelt med
-  adressen `http://merkelapp.local:631/printers/Samsung`.
+  adressen `http://skrivere.local:631/printers/Samsung`.
+
+Har du satt opp den korte adressen i steg 6 over, kan `http://skrivere.local/` vise listen over de delte skriverne. Legg
+til den nederste `redir`-linjen i `/etc/caddy/Caddyfile`, og kjør `sudo systemctl reload caddy`:
+
+```
+:80 {
+    redir /merkelapp* http://{host}:8765/
+    redir / http://{host}:631/printers/
+}
+```
 
 ### Når noe ikke virker
 
@@ -202,7 +233,7 @@ Viste `lpinfo` et annet drivernavn, bruk det etter `-m`.
 | Jobben blir stående | `lpstat -t` og `journalctl -u cups -n 50`. |
 | Rare tegn eller ingenting skrives ut | Sjekk at driveren er CLP-325 (`lpstat -l -p Samsung`). |
 | Dårlige farger | Den åpne driveren er svakere på farger enn på tekst. `sudo getweb 325` laster ned en fargeprofil fra nettet, som så velges i skriverinnstillingene i CUPS. |
-| Du vil bruke nettsiden til CUPS | `sudo usermod -aG lpadmin $USER` på Pi-en. Kjør så `ssh -L 6310:localhost:631 <brukernavn>@merkelapp.local` på PC-en, og åpne `http://localhost:6310/`. |
+| Du vil bruke nettsiden til CUPS | `sudo usermod -aG lpadmin $USER` på Pi-en. Kjør så `ssh -L 6310:localhost:631 <brukernavn>@skrivere.local` på PC-en, og åpne `http://localhost:6310/`. |
 
 ### Andre skrivere
 
