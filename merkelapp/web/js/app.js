@@ -61,7 +61,7 @@ function Icon({ name }) {
     check: 'M5 12l5 5L20 7', warn: 'M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z', x: 'M6 6l12 12M18 6L6 18',
     copy: 'M9 9h11v11H9zM5 15H4V4h11v1', 'al-left': 'M4 6h16M4 10h10M4 14h16M4 18h10', 'al-center': 'M4 6h16M7 10h10M4 14h16M7 18h10',
     'al-right': 'M4 6h16M10 10h10M4 14h16M10 18h10', 'v-top': 'M4 4h16M8 8h8v7H8z', 'v-middle': 'M3 12h4M17 12h4M8 7h8v10H8z',
-    'v-bottom': 'M4 20h16M8 9h8v7H8z', left: 'M15 18l-6-6 6-6', right: 'M9 18l6-6-6-6', bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
+    'v-bottom': 'M4 20h16M8 9h8v7H8z', left: 'M15 18l-6-6 6-6', right: 'M9 18l6-6-6-6', bolt: 'M13 2L4 14h7l-1 8 9-12h-7z', chev: 'M6 9l6 6 6-6',
     restart: 'M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8M3 3v5h5',
   }[name] || '';
   return html`<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d=${P}/></svg>`;
@@ -354,89 +354,148 @@ function resize(o, orig, h, dx, dy) {
 const H_ALIGN = [['left', 'Venstrejustert'], ['center', 'Midtstilt'], ['right', 'Høyrejustert']];
 const V_ALIGN = [['top', 'Øverst'], ['middle', 'Midt på'], ['bottom', 'Nederst']];
 
-function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, onReplaceImage, onSegLength, onValign, onMoreFonts, findings }) {
+const Grp = ({ cap, title, grow, children }) => html`
+  <div class=${'grp' + (grow ? ' grow' : '')} title=${title}><span class="cap">${cap}</span><div class="ctl">${children}</div></div>`;
+
+function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, onReplaceImage, onSegLength, onValign, onAuto, onMoreFonts, findings }) {
   if (!item) return html`
     <div class="inspector">
-      <label class="field">Lengde
-        <span class="seg-len">
-          <button class=${'chip' + (seg.length ? '' : ' on')} title="Så lang som innholdet" onClick=${() => onSegLength(null)}>Auto</button>
-          <input type="number" min="5" max="1000" step="1" placeholder="auto" title="Fast lengde i mm (tomt = så lang som innholdet)" value=${seg.length ? Math.round(seg.length) : ''}
-                 onChange=${e => onSegLength(e.target.value ? Number(e.target.value) : null)}/> mm
-        </span></label>
-      <button class="btn ghost" onClick=${onArrange} title="Still opp elementene etter hverandre, midt på tapen">Ordne automatisk</button>
+      <${Grp} cap="Etikettlengde">
+        <button class=${'chip' + (seg.length ? '' : ' on')} title="Så lang som innholdet" onClick=${() => onSegLength(null)}>Auto</button>
+        <input type="number" min="5" max="1000" step="1" placeholder="–" title="Fast lengde i mm" value=${seg.length ? Math.round(seg.length) : ''}
+               onChange=${e => onSegLength(e.target.value ? Number(e.target.value) : null)}/><span class="unit">mm</span>
+      <//>
+      <${Grp} cap="Elementer">
+        <button class="btn" onClick=${onArrange} title="Still opp elementene etter hverandre, midt på tapen">Ordne automatisk</button>
+      <//>
       <span class="hint">Klikk et element for å velge det, og klikk igjen for å skrive. Dra for å flytte, høyreklikk for flere valg.</span>
     </div>`;
   const set = (fn, key) => onChange(s => { const o = s.items.find(i => i.id === item.id); if (o) fn(o); }, key);
   const msgs = findings?.[item.id]?.messages || [];
+  const st = item.type === 'text' ? D.rangeStyle(item) : {};
   let body;
   if (item.type === 'text') body = html`
-    <input class="grow" list="fontlist" value=${item.font} title="Font"
-           onChange=${e => set(o => { D.styleRange(o, null, null, { font: e.target.value || 'Liberation Sans' }); })}/>
-    <datalist id="fontlist">${fonts.map(f => html`<option value=${f}/>`)}</datalist>
-    <button class="btn ghost" title="Finn og legg til fonter fra Google Fonts" onClick=${onMoreFonts}>Flere fonter …</button>
-    <span class="size">
-      <button class=${'chip' + (item.autoSize ? ' on' : '')} title="Tilpass størrelsen så teksten fyller tapen" onClick=${() => set(o => {
-        o.autoSize = !o.autoSize;
-        if (o.autoSize && o.runs) { o.runs.forEach(r => delete r.size); D.normRuns(o); } })}>Auto</button>
-      <input type="number" min="3" max="200" step="0.5" value=${item.size} title="Skriftstørrelse (pt)"
-             onInput=${e => set(o => { D.styleRange(o, null, null, { size: Number(e.target.value) || o.size }); }, 'size' + item.id)}/> pt
-    </span>
-    <span class="seg">
-      ${[['bold', 'F', 'Fet'], ['italic', 'K', 'Kursiv'], ['underline', 'U', 'Understreket']].map(([k, l, tip]) => html`
-        <button class=${'tog ' + k + (D.rangeStyle(item)[k] ? ' on' : '')} title=${tip}
-                onClick=${() => set(o => { D.styleRange(o, null, null, { [k]: !D.rangeStyle(o)[k] }); })}>${l}</button>`)}
-    </span>
-    <span class="seg">
-      ${H_ALIGN.map(([k, tip]) => html`
-        <button class=${'tog' + (item.align === k ? ' on' : '')} title=${tip} onClick=${() => set(o => { o.align = k; })}><${Icon} name=${'al-' + k}/></button>`)}
-    </span>
-    <span class="seg">
-      ${V_ALIGN.map(([k, tip]) => html`
-        <button class=${'tog' + ((item.valign || 'middle') === k ? ' on' : '')} title=${tip} onClick=${() => onValign(k)}><${Icon} name=${'v-' + k}/></button>`)}
-    </span>`;
+    <${Grp} cap="Skrift">
+      <${FontSelect} value=${st.font} fonts=${fonts} onMore=${onMoreFonts}
+        onPick=${f => set(o => { D.styleRange(o, null, null, { font: f }); })}/>
+    <//>
+    <${Grp} cap="Størrelse">
+      <button class=${'chip' + (item.autoSize ? ' on' : '')} title="Teksten fyller høyden på tapen" onClick=${() => onAuto(!item.autoSize)}>Auto</button>
+      <input type="number" min="3" max="200" step="0.5" value=${st.size ?? ''} placeholder="–" title="Størrelse i punkt"
+             onInput=${e => set(o => { D.styleRange(o, null, null, { size: Number(e.target.value) || o.size }); }, 'size' + item.id)}/><span class="unit">pt</span>
+    <//>
+    <${Grp} cap="Stil">
+      <span class="seg">
+        ${[['bold', 'F', 'Fet (Ctrl+B)'], ['italic', 'K', 'Kursiv (Ctrl+I)'], ['underline', 'U', 'Understreket (Ctrl+U)']].map(([k, l, tip]) => html`
+          <button class=${'tog ' + k + (st[k] ? ' on' : '')} title=${tip}
+                  onClick=${() => set(o => { D.styleRange(o, null, null, { [k]: !D.rangeStyle(o)[k] }); })}>${l}</button>`)}
+      </span>
+    <//>
+    <${Grp} cap="Justering">
+      <span class="seg">
+        ${H_ALIGN.map(([k, tip]) => html`
+          <button class=${'tog' + (item.align === k ? ' on' : '')} title=${tip} onClick=${() => set(o => { o.align = k; })}><${Icon} name=${'al-' + k}/></button>`)}
+      </span>
+      <span class="seg">
+        ${V_ALIGN.map(([k, tip]) => html`
+          <button class=${'tog' + ((item.valign || 'middle') === k ? ' on' : '')} title=${tip} onClick=${() => onValign(k)}><${Icon} name=${'v-' + k}/></button>`)}
+      </span>
+    <//>`;
   else if (item.type === 'qr' || item.type === 'barcode') body = html`
-    <input class="grow mono" value=${item.data} placeholder=${item.type === 'qr' ? 'Lenke eller tekst' : 'Data (Code 128)'}
-           onInput=${e => set(o => { o.data = e.target.value; }, 'data' + item.id)}/>
-    ${item.type === 'barcode' && html`<label class="check"><input type="checkbox" checked=${item.showText}
-         onChange=${e => set(o => { o.showText = e.target.checked; })}/> Vis tekst</label>`}`;
+    <${Grp} cap=${item.type === 'qr' ? 'Innhold i QR-koden' : 'Innhold i strekkoden (Code 128)'} grow>
+      <input class="grow mono" value=${item.data} placeholder=${item.type === 'qr' ? 'Lenke eller tekst' : 'Tall eller tekst'}
+             onInput=${e => set(o => { o.data = e.target.value; }, 'data' + item.id)}/>
+    <//>
+    ${item.type === 'barcode' && html`<${Grp} cap="Tekst under">
+      <label class="check"><input type="checkbox" checked=${item.showText} onChange=${e => set(o => { o.showText = e.target.checked; })}/> Vis</label><//>`}
+    <${Grp} cap="Plassering"><${VPlace} item=${item} onValign=${onValign}/><//>`;
   else if (item.type === 'image') body = html`
-    <label class="field" title="Hvor mørkt noe må være for å bli svart">Lysere <input type="range" min="10" max="245" value=${item.threshold}
-           onInput=${e => set(o => { o.threshold = Number(e.target.value); }, 'thr' + item.id)}/> Mørkere</label>
-    <label class="check"><input type="checkbox" checked=${item.dither} onChange=${e => set(o => { o.dither = e.target.checked; })}/> Rastrer (for foto)</label>
-    <button class="btn ghost" onClick=${onReplaceImage}>Bytt bilde …</button>`;
+    <${Grp} cap="Svart-hvitt" title="Hvor mørkt noe må være for å bli svart">
+      <span class="unit">Lysere</span><input type="range" min="10" max="245" value=${item.threshold}
+             onInput=${e => set(o => { o.threshold = Number(e.target.value); }, 'thr' + item.id)}/><span class="unit">Mørkere</span>
+    <//>
+    <${Grp} cap="Foto"><label class="check"><input type="checkbox" checked=${item.dither} onChange=${e => set(o => { o.dither = e.target.checked; })}/> Rastrer</label><//>
+    <${Grp} cap="Bilde"><button class="btn" onClick=${onReplaceImage}>Bytt …</button><//>
+    <${Grp} cap="Plassering"><${VPlace} item=${item} onValign=${onValign}/><//>`;
   else if (item.type === 'symbol') body = html`
-    <span class="big-symbol">${item.char}</span><button class="btn ghost" onClick=${onSymbol}>Bytt …</button>`;
+    <${Grp} cap="Symbol"><span class="big-symbol">${item.char}</span><button class="btn" onClick=${onSymbol}>Bytt …</button><//>
+    <${Grp} cap="Plassering"><${VPlace} item=${item} onValign=${onValign}/><//>`;
   else if (item.type === 'icon') body = html`
-    <${IconPreview} nodes=${item.nodes} stroke=${item.stroke} weight=${item.weight} size=${30}/>
-    <span class="mono muted">${item.ref}</span>
-    <button class="btn ghost" onClick=${onSymbol}>Bytt …</button>
-    ${item.stroke && html`<span class="field">Strek</span><span class="seg">${[[1.5, 'Tynn'], [2, 'Normal'], [2.75, 'Tykk']].map(([w, l]) => html`
-      <button class=${'tog' + (item.weight === w ? ' on' : '')} onClick=${() => set(o => { o.weight = w; })}>${l}</button>`)}</span>`}`;
+    <${Grp} cap="Ikon">
+      <${IconPreview} nodes=${item.nodes} stroke=${item.stroke} weight=${item.weight} size=${26}/>
+      <span class="mono muted">${item.ref}</span>
+      <button class="btn" onClick=${onSymbol}>Bytt …</button>
+    <//>
+    ${item.stroke && html`<${Grp} cap="Strek"><span class="seg">${[[1.5, 'Tynn'], [2, 'Normal'], [2.75, 'Tykk']].map(([w, l]) => html`
+      <button class=${'tog' + (item.weight === w ? ' on' : '')} onClick=${() => set(o => { o.weight = w; })}>${l}</button>`)}</span><//>`}
+    <${Grp} cap="Plassering"><${VPlace} item=${item} onValign=${onValign}/><//>`;
   else if (item.type === 'frame') body = html`
-    <label class="field">Strek <input type="number" min="0.1" max="3" step="0.1" value=${item.stroke}
-           onInput=${e => set(o => { o.stroke = Number(e.target.value) || 0.4; }, 'stroke' + item.id)}/> mm</label>
-    <label class="field">Runde hjørner <input type="number" min="0" max="10" step="0.5" value=${item.radius}
-           onInput=${e => set(o => { o.radius = Number(e.target.value) || 0; }, 'rad' + item.id)}/> mm</label>
-    <label class="check"><input type="checkbox" checked=${item.autoFit} onChange=${e => set(o => { o.autoFit = e.target.checked; })}/> Rundt hele etiketten</label>`;
+    <${Grp} cap="Strek"><input type="number" min="0.1" max="3" step="0.1" value=${item.stroke}
+           onInput=${e => set(o => { o.stroke = Number(e.target.value) || 0.4; }, 'stroke' + item.id)}/><span class="unit">mm</span><//>
+    <${Grp} cap="Runde hjørner"><input type="number" min="0" max="10" step="0.5" value=${item.radius}
+           onInput=${e => set(o => { o.radius = Number(e.target.value) || 0; }, 'rad' + item.id)}/><span class="unit">mm</span><//>
+    <${Grp} cap="Størrelse"><label class="check"><input type="checkbox" checked=${item.autoFit} onChange=${e => set(o => { o.autoFit = e.target.checked; })}/> Rundt hele etiketten</label><//>`;
   return html`
     <div class="inspector">
-      <span class="kind">${TYPE_NAMES[item.type]}</span>
       ${body}
-      <button class="btn icon-only danger" title="Fjern (Delete)" onClick=${onDelete}><${Icon} name="trash"/></button>
+      <div class="spacer"></div>
+      <button class="btn icon-only danger" title=${`Fjern ${TYPE_NAMES[item.type].toLowerCase()} (Delete)`} onClick=${onDelete}><${Icon} name="trash"/></button>
       ${msgs.length > 0 && html`<div class=${'msgs ' + findings[item.id].level}>${msgs.map(m => html`<div>${m}</div>`)}</div>`}
     </div>`;
 }
 
+function VPlace({ item, onValign }) {
+  return html`<span class="seg">${V_ALIGN.map(([k, tip]) => html`
+    <button class="tog" title=${tip} onClick=${() => onValign(k)}><${Icon} name=${'v-' + k}/></button>`)}</span>`;
+}
+
 // ---------------------------------------------------------------- right-click menu (like PowerPoint: mini toolbar + list)
 
-function ContextMenu({ ctx, item, fonts, onFormat, onSet, onValign, onDuplicate, onDelete, onClose, onMoreFonts }) {
+// font dropdown: names shown in their own font, the rest of the menu in the normal screen font
+const SYMBOL_FONTS = /^(D050000L|Standard Symbols.*|Dingbats|Symbol|Webdings|Wingdings.*|OpenSymbol|Noto Music|Z003)$/;
+
+function FontSelect({ value, fonts, onPick, onMore }) {
+  const [open, setOpen] = useState(false), [q, setQ] = useState(''), [up, setUp] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    fonts.forEach(f => D.ensureFont(f));
+    const down = e => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    window.addEventListener('pointerdown', down, true);
+    return () => window.removeEventListener('pointerdown', down, true);
+  }, [open]);
+  const list = fonts.filter(f => f.toLowerCase().includes(q.toLowerCase()));
+  const pick = f => { setOpen(false); setQ(''); onPick(f); };
+  return html`
+    <div class="font-select" ref=${ref}>
+      <button class="font-btn" title="Skrift" onPointerDown=${e => e.preventDefault()} onClick=${() => {
+        const r = ref.current.getBoundingClientRect();          // open upwards when there is no room below
+        setUp(innerHeight - r.bottom < 400 && r.top > innerHeight - r.bottom); setOpen(!open);
+      }}>
+        <span>${value ?? '(flere skrifter)'}</span><${Icon} name="chev"/></button>
+      ${open && html`<div class=${'font-pop' + (up ? ' up' : '')} onKeyDown=${e => {
+          e.stopPropagation();
+          if (e.key === 'Escape') setOpen(false);
+          if (e.key === 'Enter' && list[0]) pick(list[0]);
+        }}>
+        <input class="font-q" autofocus placeholder="Søk …" value=${q} onInput=${e => setQ(e.target.value)}/>
+        <div class="font-opts">
+          ${list.map(f => html`<button class=${f === value ? 'on' : ''} style=${SYMBOL_FONTS.test(f) ? {} : { fontFamily: `"${f}", sans-serif` }}
+                                       title=${SYMBOL_FONTS.test(f) ? 'Symbolfont' : f} onClick=${() => pick(f)}>${f}${SYMBOL_FONTS.test(f) ? html` <small>(symboler)</small>` : ''}</button>`)}
+          ${!list.length && html`<div class="font-none">Ingen treff her.</div>`}
+        </div>
+        <button class="font-more" onClick=${() => { setOpen(false); onMore(); }}><${Icon} name="plus"/> Flere fonter fra Google …</button>
+      </div>`}
+    </div>`;
+}
+
+function ContextMenu({ ctx, item, fonts, onFormat, onSet, onAuto, onValign, onDuplicate, onDelete, onClose, onMoreFonts }) {
   const ref = useRef(null);
   const [pos, setPos] = useState({ left: ctx.x, top: ctx.y });
   useLayoutEffect(() => {                        // keep it inside the window
     const r = ref.current.getBoundingClientRect();
     setPos({ left: Math.max(8, Math.min(ctx.x, innerWidth - r.width - 8)), top: Math.max(8, Math.min(ctx.y, innerHeight - r.height - 8)) });
   }, [ctx.x, ctx.y]);
-  useEffect(() => { fonts.forEach(f => D.ensureFont(f)); }, []);
   const isText = item.type === 'text';
   const range = ctx.range;
   const st = isText ? D.rangeStyle(item, range?.[0] ?? null, range?.[1] ?? null) : {};
@@ -446,42 +505,43 @@ function ContextMenu({ ctx, item, fonts, onFormat, onSet, onValign, onDuplicate,
   return html`
     <div class="ctx menu" ref=${ref} style=${{ position: 'fixed', ...Object.fromEntries(Object.entries(pos).map(([k, v]) => [k, v + 'px'])) }}
          onKeyDown=${e => { if (e.key === 'Escape') { e.preventDefault(); onClose(true); } }}>
-      ${isText && html`
-        <div class="ctx-head">${range ? `Markert tekst (${range[1] - range[0]} tegn)` : 'Hele teksten'}</div>
-        <div class="ctx-row">
-          <select class="ctx-font" value=${st.font ?? ''} title="Font" style=${{ fontFamily: st.font ? `"${st.font}"` : 'inherit' }}
-                  onChange=${e => { if (e.target.value === '__more') { onMoreFonts(); return; } onFormat({ font: e.target.value }); }}>
-            ${st.font == null && html`<option value="">(flere fonter)</option>`}
-            ${fonts.map(f => html`<option value=${f} style=${{ fontFamily: `"${f}"` }}>${f}</option>`)}
-            <option value="__more">Flere fonter fra Google …</option>
-          </select>
-          <span class="ctx-size">
-            <button onPointerDown=${keep} title="Mindre" onClick=${() => step(-1)}>−</button>
-            <input type="number" min="3" max="200" step="0.5" value=${st.size ?? ''} placeholder="–" title="Størrelse (pt)"
-                   onChange=${e => { const v = Number(e.target.value); if (v >= 3) onFormat({ size: v }); }}/>
-            <button onPointerDown=${keep} title="Større" onClick=${() => step(1)}>+</button>
-          </span>
-        </div>
-        <div class="ctx-row">
-          <span class="seg">
+      <div class="ctx-head">${isText ? (range ? `Markert tekst · ${range[1] - range[0]} tegn` : 'Hele teksten') : TYPE_NAMES[item.type]}</div>
+      <div class="ctx-grid">
+        ${isText && html`
+          <span class="ctx-label">Skrift</span>
+          <${FontSelect} value=${st.font} fonts=${fonts} onPick=${f => onFormat({ font: f })} onMore=${onMoreFonts}/>
+          <span class="ctx-label">Størrelse</span>
+          <div class="ctx-line">
+            <button class=${'chip' + (item.autoSize ? ' on' : '')} onPointerDown=${keep} title="Hele teksten fyller høyden på tapen"
+                    onClick=${() => onAuto(!item.autoSize)}>Auto</button>
+            <span class="ctx-size">
+              <button onPointerDown=${keep} title="Mindre" onClick=${() => step(-1)}>−</button>
+              <input type="number" min="3" max="200" step="0.5" value=${st.size ?? ''} placeholder="–" title="Størrelse i punkt"
+                     onChange=${e => { const v = Number(e.target.value); if (v >= 3) onFormat({ size: v }); }}/>
+              <button onPointerDown=${keep} title="Større" onClick=${() => step(1)}>+</button>
+            </span>
+            <span class="muted">pt</span>
+          </div>
+          <span class="ctx-label">Stil</span>
+          <div class="ctx-line"><span class="seg">
             ${[['bold', 'F', 'Fet (Ctrl+B)'], ['italic', 'K', 'Kursiv (Ctrl+I)'], ['underline', 'U', 'Understreket (Ctrl+U)']].map(([k, l, tip]) => html`
               <button class=${'tog ' + k + (st[k] ? ' on' : '')} title=${tip} onPointerDown=${keep} onClick=${() => onFormat({ [k]: !st[k] })}>${l}</button>`)}
-          </span>
-          <span class="seg">
+          </span></div>`}
+        <span class="ctx-label">${isText ? 'Justering' : 'Plassering'}</span>
+        <div class="ctx-line">
+          ${isText && html`<span class="seg">
             ${H_ALIGN.map(([k, tip]) => html`
               <button class=${'tog' + (item.align === k ? ' on' : '')} title=${tip} onPointerDown=${keep} onClick=${() => onSet({ align: k })}><${Icon} name=${'al-' + k}/></button>`)}
+          </span>`}
+          <span class="seg">
+            ${V_ALIGN.map(([k, tip]) => html`
+              <button class=${'tog' + (isText && (item.valign || 'middle') === k ? ' on' : '')} title=${tip} onPointerDown=${keep} onClick=${() => onValign(k)}><${Icon} name=${'v-' + k}/></button>`)}
           </span>
-        </div>`}
-      <div class="ctx-row">
-        <span class="ctx-label">${isText ? 'Loddrett' : 'Plassering'}</span>
-        <span class="seg">
-          ${V_ALIGN.map(([k, tip]) => html`
-            <button class=${'tog' + (isText && (item.valign || 'middle') === k ? ' on' : '')} title=${tip} onPointerDown=${keep} onClick=${() => onValign(k)}><${Icon} name=${'v-' + k}/></button>`)}
-        </span>
+        </div>
       </div>
       <div class="ctx-sep"></div>
-      <button onPointerDown=${keep} onClick=${() => { onClose(); onDuplicate(); }}>Dupliser <small>Ctrl+D</small></button>
-      <button class="danger" onPointerDown=${keep} onClick=${() => { onClose(); onDelete(); }}>Fjern <small>Delete</small></button>
+      <button class="ctx-act" onPointerDown=${keep} onClick=${() => { onClose(); onDuplicate(); }}><${Icon} name="copy"/>Dupliser<small>Ctrl+D</small></button>
+      <button class="ctx-act danger" onPointerDown=${keep} onClick=${() => { onClose(); onDelete(); }}><${Icon} name="trash"/>Fjern<small>Delete</small></button>
     </div>`;
 }
 
@@ -960,6 +1020,12 @@ function App() {
     if (o.type === 'text') o.valign = where;
     D.placeV(o, doc.tape, where);
   });
+  // automatic size: the whole text fills the tape (sizes set on parts of it are dropped)
+  const autoSize = (id, on) => change(s => {
+    const o = s.items.find(i => i.id === id); if (!o) return;
+    o.autoSize = on;
+    if (on && o.runs) { o.runs.forEach(r => delete r.size); D.normRuns(o); }
+  });
   const openCtx = (id, x, y, range) => setCtx({ id, x, y, range });
   const closeCtx = (refocus = false) => { setCtx(null); if (refocus) activeEditor?.focus(); };
 
@@ -1136,7 +1202,7 @@ function App() {
             onDelete=${() => removeItem(sel)} onArrange=${() => change(s => D.arrange(s, doc.tape))}
             onSymbol=${() => setSymbolFor(sel)} onReplaceImage=${() => { replaceFor.current = sel; fileInput.current.click(); }}
             onSegLength=${v => change(s => { s.length = v; })} onValign=${k => valign(sel, k)}
-            onMoreFonts=${() => setFontPicker({ id: sel, range: null })}/>
+            onMoreFonts=${() => setFontPicker({ id: sel, range: null })} onAuto=${on => autoSize(sel, on)}/>
 
           <footer class="bottom">
             <div class="check-wrap">
@@ -1183,7 +1249,7 @@ function App() {
       ${ctx && seg.items.some(i => i.id === ctx.id) && html`<${ContextMenu} key=${ctx.id + ctx.x + ',' + ctx.y} ctx=${ctx}
         item=${seg.items.find(i => i.id === ctx.id)} fonts=${fonts} onClose=${closeCtx}
         onFormat=${patch => formatText(ctx.id, ctx.range, patch, 'fmt' + ctx.id + Object.keys(patch).join())}
-        onSet=${patch => setItem(ctx.id, patch)} onValign=${k => valign(ctx.id, k)}
+        onSet=${patch => setItem(ctx.id, patch)} onValign=${k => valign(ctx.id, k)} onAuto=${on => autoSize(ctx.id, on)}
         onDuplicate=${() => duplicateItem(seg.items.find(i => i.id === ctx.id))} onDelete=${() => removeItem(ctx.id)}
         onMoreFonts=${() => { setFontPicker({ id: ctx.id, range: ctx.range }); setCtx(null); }}/>`}
       ${fontPicker && html`<${FontPicker} toast=${toast} onChanged=${reloadFonts}
