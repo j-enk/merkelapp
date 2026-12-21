@@ -72,6 +72,7 @@ bruker gir `packaging/60-merkelapp-ptouch.rules` (gruppen `plugdev`).
 | Fil | Hva |
 |---|---|
 | `merkelapp/server.py` | FastAPI: nettsiden, REST-API og WebSocket `/ws` |
+| `merkelapp/access.py` | tilgang: nøkkel på nettet, avviser andre nettsteder, sikkerhetshoder, størrelsesgrense |
 | `merkelapp/printer.py` | skrivertjeneste: statusspørring i bakgrunnen, én utskrift om gangen |
 | `merkelapp/rasterize.py` | SVG → 180 dpi svart/hvitt (resvg), skjøting av etiketter som ikke klippes |
 | `merkelapp/checks.py` | utskriftskontroll |

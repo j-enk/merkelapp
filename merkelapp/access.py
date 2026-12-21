@@ -1,0 +1,149 @@
+"""Who may talk to the server (HTTP and WebSocket), plus the browser security headers and a body size limit.
+
+  - This computer needs no token, but only when the page was opened by a local address (127.0.0.1, localhost, ::1).
+    A foreign host name that points to 127.0.0.1 (DNS rebinding), or a proxy/tunnel on this computer, is not "local".
+  - Everything else needs the token (?token=… once, then a cookie). Without a token there is no network access.
+  - A request sent by another web site (Origin differs from Host) is always refused. Browsers do not apply the
+    same-origin rule to WebSockets, so this check is what keeps other sites away from the printer.
+"""
+from __future__ import annotations
+
+import hmac
+import ipaddress
+import re
+from typing import Optional
+from urllib.parse import urlsplit
+
+from starlette.requests import HTTPConnection
+from starlette.responses import RedirectResponse, Response
+
+COOKIE = "merkelapp_token"
+MAX_BODY = 32 * 1024 * 1024
+FORWARDED = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip")
+
+
+class BodyTooLarge(Exception):
+    pass
+
+
+def _loopback(host: Optional[str]) -> bool:
+    try:
+        return host is not None and ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host in ("localhost", "testclient")
+
+
+def _host_name(host: str) -> Optional[str]:
+    try:
+        return urlsplit("//" + host).hostname
+    except ValueError:
+        return None
+
+
+def is_local(conn: HTTPConnection) -> bool:
+    return (_loopback(conn.client.host if conn.client else None) and _loopback(_host_name(conn.headers.get("host", "")))
+            and not any(h in conn.headers for h in FORWARDED))
+
+
+def same_origin(conn: HTTPConnection) -> bool:
+    """No Origin header (typed address, curl) or the app's own address."""
+    origin = conn.headers.get("origin")
+    if origin is None:
+        return True
+    try:
+        return urlsplit(origin).netloc.lower() == conn.headers.get("host", "").lower() != ""
+    except ValueError:
+        return False
+
+
+def _equal(a: str, b: str) -> bool:
+    return hmac.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
+
+
+def security_headers(host: str) -> dict[str, str]:
+    # 'self' does not cover WebSockets in older Safari: name the address too
+    ws = f" ws://{host} wss://{host}" if re.fullmatch(r"[A-Za-z0-9.\-]+(:\d+)?|\[[0-9A-Fa-f:.]+\](:\d+)?", host) else ""
+    return {
+        "Content-Security-Policy":
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            f"font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'{ws}; "
+            "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",               # the first link holds the token
+        "Cross-Origin-Resource-Policy": "same-origin",
+    }
+
+
+class AccessMiddleware:
+    def __init__(self, app, token: Optional[str] = None, max_body: int = MAX_BODY):
+        self.app, self.token, self.max_body = app, token, max_body
+
+    def _refusal(self, conn: HTTPConnection) -> Optional[Response]:
+        if not same_origin(conn):
+            return Response("Merkelapp: forespørsler fra andre nettsteder er ikke tillatt.", status_code=403)
+        if is_local(conn):
+            return None
+        if not self.token:
+            return Response("Merkelapp: åpne http://127.0.0.1 på denne maskinen.", status_code=403)
+        given = conn.query_params.get("token")
+        if conn.scope["type"] == "http" and given and _equal(given, self.token):
+            resp = RedirectResponse(str(conn.url.remove_query_params("token")))
+            resp.set_cookie(COOKIE, self.token, httponly=True, samesite="strict", max_age=3600 * 24 * 365,
+                            secure=conn.url.scheme == "https")
+            return resp
+        if _equal(conn.cookies.get(COOKIE, ""), self.token):
+            return None
+        return Response("Merkelapp: åpne lenken med ?token=… (vises når serveren starter).", status_code=401)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        conn = HTTPConnection(scope)
+        refusal = self._refusal(conn)
+        if scope["type"] == "websocket":
+            if refusal is not None:
+                return await send({"type": "websocket.close", "code": 4401})
+            return await self.app(scope, receive, send)
+
+        path, extra = scope["path"], security_headers(conn.headers.get("host", ""))
+        if path.startswith("/static/") and "vendor" not in path:
+            extra["Cache-Control"] = "no-cache"         # always ask whether the app's own files changed
+        started = False
+
+        async def send_with_headers(msg):
+            nonlocal started
+            if msg["type"] == "http.response.start":
+                started = True
+                names = {k.lower().encode() for k in extra}
+                msg = {**msg, "headers": [h for h in msg.get("headers", []) if h[0].lower() not in names]
+                       + [(k.lower().encode(), v.encode("latin-1")) for k, v in extra.items()]}
+            await send(msg)
+
+        too_large = Response("Merkelapp: for mye data.", status_code=413)
+        if refusal is None and conn.headers.get("content-length", "0").isdigit() \
+                and int(conn.headers.get("content-length", "0")) > self.max_body:
+            refusal = too_large
+        if refusal is not None:
+            return await refusal(scope, receive, send_with_headers)
+
+        size, exceeded = 0, False
+
+        async def limited_receive():                    # chunked uploads have no Content-Length
+            nonlocal size, exceeded
+            msg = await receive()
+            size += len(msg.get("body", b""))
+            if size > self.max_body:
+                exceeded = True
+                raise BodyTooLarge()
+            return msg
+
+        async def send_unless_exceeded(msg):            # the framework turns the exception into its own 400
+            if not exceeded:
+                await send_with_headers(msg)
+        try:
+            await self.app(scope, limited_receive, send_unless_exceeded)
+        except BodyTooLarge:
+            pass
+        if exceeded and not started:
+            await too_large(scope, receive, send_with_headers)

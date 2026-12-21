@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .store import data_dir
+from .store import private_data_dir
 
 CATALOG_URL = "https://fonts.google.com/metadata/fonts"
 CSS_URL = "https://fonts.googleapis.com/css2?family="
@@ -27,7 +27,7 @@ class FontError(Exception):
 
 
 def font_dir() -> Path:
-    d = data_dir() / "fonts"
+    d = private_data_dir() / "fonts"
     d.mkdir(parents=True, exist_ok=True)
     return d
 

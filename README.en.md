@@ -74,6 +74,7 @@ gives USB access without a logged-in user (group `plugdev`).
 | File | What |
 |---|---|
 | `merkelapp/server.py` | FastAPI: the web page, REST API and WebSocket `/ws` |
+| `merkelapp/access.py` | access: token on the network, refuses other web sites, security headers, size limit |
 | `merkelapp/printer.py` | printer service: status polling in the background, one print at a time |
 | `merkelapp/rasterize.py` | SVG → 180 dpi black/white (resvg), joining labels that are not cut |
 | `merkelapp/checks.py` | print check |

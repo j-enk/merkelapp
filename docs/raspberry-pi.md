@@ -89,6 +89,11 @@ Merkelapp skal vise skriveren og tapen øverst. Avslutt med Ctrl+C.
 med `http://merkelapp.local:8765/`. Nøkkelen ligger i `~/.local/share/merkelapp/token`. Slett fila og start på nytt
 hvis du vil lage en ny.
 
+**Hold den på hjemmenettet:** ikke videresend port 8765 i ruteren. Trafikken er vanlig HTTP, så nøkkelen er ikke
+kryptert. Bruker du brannmuren `ufw`, åpne bare for hjemmenettet (tilpass adressen):
+`sudo ufw allow from 192.168.1.0/24 to any port 8765 proto tcp`. Setter du en proxy foran, må den sende videre
+`Host` eller `X-Forwarded-For`, ellers ser alle ut som lokale brukere og slipper inn uten nøkkel.
+
 ### 5. Start automatisk
 
 ```sh
@@ -163,9 +168,12 @@ sudo apt install -y cups cups-filters avahi-daemon \
     printer-driver-splix \
     printer-driver-escpr
 sudo usermod -aG lpadmin $USER
-sudo cupsctl --remote-admin --remote-any --share-printers
+sudo cupsctl --no-remote-admin --no-remote-any --share-printers
 sudo systemctl restart cups
 ```
+
+Skriverne deles bare på hjemmenettet. Administrasjonssidene er med vilje ikke åpne på nettet: du når dem via SSH i
+neste steg. Fulgte du en eldre utgave av denne veiledningen, kjør `cupsctl`-linjen på nytt, så lukkes de.
 
 | Pakke | Dekker |
 |---|---|
@@ -181,7 +189,8 @@ Er du usikker på hvilken driver skriveren trenger, søk på modellen hos [OpenP
 ### 2. Legg til skriveren
 
 1. Koble skriveren til Pi-en med USB og slå den på.
-2. Åpne `https://merkelapp.local:631/` på PC-en. Godta advarselen om sertifikatet: det er Pi-ens eget.
+2. Kjør `ssh -L 6310:localhost:631 <brukernavn>@merkelapp.local` på PC-en, la vinduet stå åpent, og åpne
+   `http://localhost:6310/` i nettleseren.
 3. **Administration → Add Printer** og logg inn med brukernavnet og passordet på Pi-en.
 4. Velg skriveren og kryss av for **Share This Printer**.
 5. Velg merke og modell. Finnes ikke modellen, velg en nær modell fra samme serie, eller «Generic PCL 6» / «Generic
@@ -203,7 +212,7 @@ Er du usikker på hvilken driver skriveren trenger, søk på modellen hos [OpenP
 | Problem | Hva du gjør |
 |---|---|
 | Skriveren vises ikke i «Add Printer» | `lsusb`. Noen skrivere må være på før Pi-en starter. |
-| Jobben blir stående | `https://merkelapp.local:631/jobs`, eller `journalctl -u cups -n 50`. |
+| Jobben blir stående | `http://localhost:6310/jobs` (via SSH som i steg 2), eller `journalctl -u cups -n 50`. |
 | Rare tegn eller ingenting skrives ut | Feil driver: prøv en annen modell i samme serie. |
 | Pi-en blir treg | En Pi Zero 2 W klarer det fint, men store PDF-er med bilder tar tid. Pi 4/5 er raskere. |
 

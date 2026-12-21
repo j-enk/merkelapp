@@ -19,16 +19,16 @@ import webbrowser
 
 
 def _token(given: str | None) -> str:
-    from .store import data_dir
+    from .store import private_data_dir
     if given:
         return given
-    p = data_dir() / "token"
-    if p.exists():
-        return p.read_text().strip()
-    p.parent.mkdir(parents=True, exist_ok=True)
+    p = private_data_dir() / "token"
+    if p.exists() and (tok := p.read_text().strip()):       # an empty file must not turn the check off
+        return tok
     tok = secrets.token_urlsafe(18)
+    p.touch(mode=0o600)
+    p.chmod(0o600)
     p.write_text(tok)
-    os.chmod(p, 0o600)
     return tok
 
 

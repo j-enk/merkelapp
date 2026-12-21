@@ -24,29 +24,21 @@ WebSocket /ws (both ways):
 from __future__ import annotations
 
 import asyncio
-import hmac
-import ipaddress
 import json
 import os
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi import FastAPI, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, barcodes, checks, rasterize, store
+from .access import AccessMiddleware
 from .printer import PrinterService
 from .tapes import all_tapes
 
 WEB = Path(__file__).resolve().parent / "web"
-
-
-def _is_local(host: Optional[str]) -> bool:
-    try:
-        return host is not None and ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return host in ("localhost", "testclient")
 
 
 def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = None,
@@ -60,32 +52,12 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
         yield
         app.state.printer.stop()
 
-    app = FastAPI(title="Merkelapp", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="Merkelapp", version=__version__, lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
     app.state.printer = printer or PrinterService()
-    app.state.token = token
 
-    # ---- the web app's own files: always ask whether they changed (an update shows after a reload)
-    @app.middleware("http")
-    async def fresh_static(request: Request, call_next):
-        resp = await call_next(request)
-        if request.url.path.startswith("/static/") and "vendor" not in request.url.path:
-            resp.headers["Cache-Control"] = "no-cache"
-        return resp
-
-    # ---- access: on the network a token is needed (?token=… once, then a cookie)
-    @app.middleware("http")
-    async def guard(request: Request, call_next):
-        tok = app.state.token
-        if not tok or _is_local(request.client.host if request.client else None):
-            return await call_next(request)
-        given = request.query_params.get("token")
-        if given and hmac.compare_digest(given, tok):
-            resp = RedirectResponse(str(request.url.remove_query_params("token")))
-            resp.set_cookie("merkelapp_token", tok, httponly=True, samesite="strict", max_age=3600 * 24 * 365)
-            return resp
-        if hmac.compare_digest(request.cookies.get("merkelapp_token", ""), tok):
-            return await call_next(request)
-        return Response("Merkelapp: åpne lenken med ?token=… (vises når serveren starter).", status_code=401)
+    # ---- access (local address or token, no other web sites), security headers, size limit
+    app.add_middleware(AccessMiddleware, token=token)
 
     # ---- pages
     @app.get("/")
@@ -184,19 +156,18 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
     async def render(body: dict):
         try:
             img = await asyncio.to_thread(rasterize.render_svg, body["svg"], int(body["tape"]))
-        except (KeyError, rasterize.RenderError) as e:
+        except (KeyError, TypeError, ValueError) as e:         # RenderError is a ValueError
             raise HTTPException(422, str(e))
         return Response(rasterize.png_bytes(img), media_type="image/png")
 
     @app.post("/api/check")
     async def check(body: dict):
-        tape = int(body["tape"])
-
         def run():
+            tape = int(body["tape"])
             return [checks.check_segment(s["svg"], tape, s.get("items", [])) for s in body.get("segments", [])]
         try:
             return {"segments": await asyncio.to_thread(run)}
-        except rasterize.RenderError as e:
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
             raise HTTPException(422, str(e))
 
     @app.post("/api/import")
@@ -205,7 +176,7 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
         from .convert import lbx_to_doc
         data = await file.read()
         try:
-            return lbx_to_doc(io.BytesIO(data))
+            return await asyncio.to_thread(lbx_to_doc, io.BytesIO(data))
         except Exception as e:
             raise HTTPException(422, f"Kunne ikke lese {file.filename}: {e}")
 
@@ -249,6 +220,10 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
     async def template_save(body: dict):
         if not body.get("title") or not body.get("doc"):
             raise HTTPException(422, "title and doc needed")
+        doc = body["doc"]                           # the library draws the first label of every template
+        if not isinstance(body["title"], str) or not isinstance(doc, dict) or not doc.get("segments") \
+                or not all(isinstance(s, dict) and isinstance(s.get("items"), list) for s in doc["segments"]):
+            raise HTTPException(422, "not a label document")
         return store.save_template(body["title"], body["doc"])
 
     @app.delete("/api/templates/{tid}")
@@ -262,12 +237,7 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
     # ---- live channel
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
-        tok = app.state.token
-        host = sock.client.host if sock.client else None
-        if tok and not _is_local(host) and not hmac.compare_digest(sock.cookies.get("merkelapp_token", ""), tok):
-            await sock.close(code=4401)
-            return
-        await sock.accept()
+        await sock.accept()                         # access was checked by AccessMiddleware
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
         pr: PrinterService = app.state.printer

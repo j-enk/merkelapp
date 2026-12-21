@@ -79,8 +79,10 @@ function Toasts({ toasts }) {
 
 let activeEditor = null;          // the open editor: {id, insert(text), focus()}
 
-const escH = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const spanCss = (st, z) => `font-family:"${st.font}";font-size:${st.size * D.PT * z}px;line-height:${D.LINE};` +
+const escH = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// a font name inside a CSS string inside style='…'
+const cssFont = s => escH(String(s).replace(/[\x00-\x1f]/g, ' ').replace(/["\\]/g, '\\$&')).replace(/'/g, '&#39;').replace(/"/g, '&quot;');
+const spanCss = (st, z) => `font-family:"${cssFont(st.font)}";font-size:${st.size * D.PT * z}px;line-height:${D.LINE};` +
   `font-weight:${st.bold ? 700 : 400};font-style:${st.italic ? 'italic' : 'normal'};text-decoration:${st.underline ? 'underline' : 'none'}`;
 const editorHtml = (it, z) => D.runsOf(it).map(r => `<span style='${spanCss(D.effStyle(it, r), z)}'>${escH(r.text)}</span>`).join('') + '<br>';
 

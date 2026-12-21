@@ -88,6 +88,11 @@ Merkelapp should show the printer and the tape at the top. Stop it with Ctrl+C.
 `http://merkelapp.local:8765/` is enough. The token is stored in `~/.local/share/merkelapp/token`. Delete the file
 and restart to make a new one.
 
+**Keep it on the home network:** do not forward port 8765 in the router. The traffic is plain HTTP, so the token is
+not encrypted. If you use the `ufw` firewall, open it for the home network only (adjust the address):
+`sudo ufw allow from 192.168.1.0/24 to any port 8765 proto tcp`. If you put a proxy in front, it must pass on `Host`
+or `X-Forwarded-For`, otherwise everyone looks like a local user and gets in without the token.
+
 ### 5. Start automatically
 
 ```sh
@@ -162,9 +167,13 @@ sudo apt install -y cups cups-filters avahi-daemon \
     printer-driver-splix \
     printer-driver-escpr
 sudo usermod -aG lpadmin $USER
-sudo cupsctl --remote-admin --remote-any --share-printers
+sudo cupsctl --no-remote-admin --no-remote-any --share-printers
 sudo systemctl restart cups
 ```
+
+The printers are shared on the home network only. The admin pages are deliberately not open on the network: you reach
+them through SSH in the next step. If you followed an older version of this guide, run the `cupsctl` line again to
+close them.
 
 | Package | Covers |
 |---|---|
@@ -181,7 +190,8 @@ If you are unsure which driver your printer needs, look up the model at
 ### 2. Add the printer
 
 1. Connect the printer to the Pi with USB and turn it on.
-2. Open `https://merkelapp.local:631/` on the PC. Accept the certificate warning: it is the Pi's own.
+2. Run `ssh -L 6310:localhost:631 <username>@merkelapp.local` on the PC, leave that window open, and open
+   `http://localhost:6310/` in the browser.
 3. **Administration → Add Printer**, and log in with the Pi's username and password.
 4. Choose the printer and tick **Share This Printer**.
 5. Choose make and model. If the model is missing, pick a close model from the same series, or "Generic PCL 6" /
@@ -203,7 +213,7 @@ If you are unsure which driver your printer needs, look up the model at
 | Problem | What to do |
 |---|---|
 | The printer is not listed in "Add Printer" | `lsusb`. Some printers must be on before the Pi starts. |
-| The job is stuck | `https://merkelapp.local:631/jobs`, or `journalctl -u cups -n 50`. |
+| The job is stuck | `http://localhost:6310/jobs` (through SSH as in step 2), or `journalctl -u cups -n 50`. |
 | Garbage or nothing is printed | Wrong driver: try another model in the same series. |
 | The Pi gets slow | A Pi Zero 2 W copes fine, but large PDFs with images take time. A Pi 4/5 is faster. |
 

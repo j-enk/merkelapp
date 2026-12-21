@@ -13,6 +13,15 @@ from helpers import Server, chrome, fake_google_fonts  # noqa: E402
 HAVE_CHROME = os.path.exists("/usr/bin/google-chrome") or shutil.which("chromium")
 
 
+def wait_until(page, expr, arg=None, timeout=10000):
+    """page.wait_for_function() polls with eval() inside the page, which the app's CSP forbids: poll from here."""
+    for _ in range(timeout // 50):
+        if page.evaluate(expr, arg):
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError("timeout: " + expr)
+
+
 @unittest.skipUnless(HAVE_CHROME, "no Chrome")
 class BrowserTest(unittest.TestCase):
     @classmethod
@@ -28,6 +37,8 @@ class BrowserTest(unittest.TestCase):
         page = self.browser.new_page(viewport={"width": 1360, "height": 860})
         self.errors = []
         page.on("pageerror", lambda e: self.errors.append(str(e)))
+        page.on("console", lambda m: self.errors.append(m.text) if "Content Security Policy" in m.text else None)
+        page.wait_for_function = lambda expr, **kw: wait_until(page, expr, **kw)
         page.goto(srv.url)
         page.wait_for_selector(".paper")
         page.wait_for_function("document.querySelector('.printer.ok') !== null")
