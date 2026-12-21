@@ -90,6 +90,13 @@ class CheckTest(unittest.TestCase):
         good = checks.check_segment(label_svg(20, 12, ""), 12, [{"id": "s", "kind": "symbol", "x": 2, "y": 1, "w": 8, "h": 8, "char": "⭐"}])
         self.assertEqual(good, [])
 
+    def test_missing_font_is_reported(self):
+        body = '<text x="1" y="9" font-size="5" font-family="{}">Hei</text>'
+        bad = checks.check_segment(label_svg(30, 12, body.format("Ingen Slik Font")), 12, [])
+        self.assertEqual([f["level"] for f in bad], ["warn"])
+        self.assertIn("Ingen Slik Font", bad[0]["message"])
+        self.assertEqual(checks.check_segment(label_svg(30, 12, body.format("DejaVu Serif")), 12, []), [])
+
     def test_code128(self):
         self.assertTrue(set(barcodes.code128("ABC-123")["modules"]) <= {"0", "1"})
         with self.assertRaises(barcodes.BarcodeError):

@@ -104,6 +104,7 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
     async def fonts():
         from etikettor.render import system_font_families
         from . import gfonts
+        system_font_families.cache_clear()          # fonts can be turned on and off while the server runs
         fams = list(system_font_families())
         first = "Liberation Sans"
         google = sorted(gfonts.installed(), key=str.lower)
@@ -151,7 +152,8 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
         m = fc_match(family, bold, italic)
         if not m or not os.path.exists(m[0]):
             raise HTTPException(404, "font not found")
-        return FileResponse(m[0], headers={"Cache-Control": "max-age=86400", "X-Font-Family": m[1]})
+        # system fonts can be turned off while running: revalidate, so the screen does not keep a font print lacks
+        return FileResponse(m[0], headers={"Cache-Control": "no-cache", "X-Font-Family": m[1]})
 
     @app.get("/api/barcode")
     async def barcode(kind: str, data: str):

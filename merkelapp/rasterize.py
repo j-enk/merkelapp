@@ -36,6 +36,35 @@ def extra_fonts() -> list[str]:
     return list(bundled_fonts()) + all_files()
 
 
+def svg_families(svg: str) -> set[str]:
+    return {f.strip().strip("'\"") for f in re.findall(r'font-family="([^"]+)"', svg)}
+
+
+def system_font_files(svg: str) -> tuple[list[str], list[str]]:
+    """Font files fontconfig has for the families in the SVG (all four styles), and the families it does not have.
+
+    The files are passed to resvg, so print uses the same file as fc-match (and /api/font for the screen). A family
+    that is missing (e.g. turned off in a font manager like FontBase) falls back to another font: the check says so."""
+    from etikettor.render import fc_match
+    from . import gfonts
+    files, missing = [], []
+    bundled = {Path(f).stem.lower() for f in bundled_fonts()}
+    for fam in sorted(svg_families(svg)):
+        if gfonts.font_file(fam, False, False) or any(b.startswith(fam.replace(" ", "").lower()) for b in bundled):
+            continue
+        found = False
+        for bold in (False, True):
+            for italic in (False, True):
+                m = fc_match(fam, bold, italic)
+                if m and m[1].lower() == fam.lower():
+                    found = True
+                    if m[0] not in files:
+                        files.append(m[0])
+        if not found:
+            missing.append(fam)
+    return files, missing
+
+
 def svg_length(svg: str) -> float:
     m = re.search(r'viewBox\s*=\s*"\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)', svg)
     if not m:
@@ -51,7 +80,7 @@ def render_svg(svg: str, tape: int, mode: str = "1") -> Image.Image:
     w, h = mm_to_px(length), info["height_px"]
     try:
         png = resvg_py.svg_to_bytes(svg_string=svg, width=w, height=h, background="#ffffff",
-                                    font_files=extra_fonts(), shape_rendering="crisp_edges")
+                                    font_files=extra_fonts() + system_font_files(svg)[0], shape_rendering="crisp_edges")
     except ValueError as e:
         raise RenderError(f"SVG could not be rendered: {e}") from e
     img = Image.open(io.BytesIO(bytes(png)))

@@ -16,7 +16,7 @@ from typing import Optional
 
 from PIL import Image, ImageOps
 
-from .rasterize import render_svg
+from .rasterize import render_svg, system_font_files
 from .tapes import DPI, tape_info
 
 MIN_TEXT_PT = 5.0           # cap height below ~3 dots: letters run together
@@ -67,6 +67,9 @@ def check_segment(svg: str, tape: int, items: list[dict], image: Optional[Image.
     def add(level, item, msg):
         out.append({"level": level, "id": item.get("id"), "message": msg})
 
+    for fam in system_font_files(svg)[1]:
+        add("warn", {}, f"Fonten «{fam}» finnes ikke på maskinen som skriver ut, så utskriften bruker en annen font. "
+                        "Er den slått av i et fontprogram (f.eks. FontBase)? Velg den på nytt eller velg en annen.")
     for it in items:
         x, y, w, h = (float(it.get(k, 0)) for k in ("x", "y", "w", "h"))
         if y < top - 0.05 or y + h > bottom + 0.05:
