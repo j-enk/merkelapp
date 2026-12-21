@@ -102,7 +102,7 @@ function wordAt(text, pos) {
   return [a, b];
 }
 
-function RichEditor({ item, z, ink, at, onText, onDone, onMenu, onFormat, onUndo }) {
+function RichEditor({ item, z, ink, at, onText, onDone, onMenu, onFormat, onUndo, onPasteIcon }) {
   const el = useRef(null), last = useRef(null), sel = useRef([0, 0]), pending = useRef(null), composing = useRef(false);
   const itemRef = useRef(item); itemRef.current = item;
   const sig = it => JSON.stringify([it.text, it.runs, it.font, it.size, it.bold, it.italic, it.underline, z]);
@@ -188,6 +188,7 @@ function RichEditor({ item, z, ink, at, onText, onDone, onMenu, onFormat, onUndo
     else if (t === 'formatBold') return toggle('bold');
     else if (t === 'formatItalic') return toggle('italic');
     else if (t === 'formatUnderline') return toggle('underline');
+    if (str && t !== 'insertText' && onPasteIcon(str)) return;   // SVG code or "mdi:…": becomes an icon, not text
     if (str) edit(a, b, str);
   };
   const onCompositionEnd = () => {
@@ -221,7 +222,7 @@ function RichEditor({ item, z, ink, at, onText, onDone, onMenu, onFormat, onUndo
 
 const HANDLES = ['tl', 't', 'tr', 'r', 'br', 'b', 'bl', 'l'];
 
-function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onSelect, onChange, onEdit, onDropFiles, onMenu, onFormat, onUndo }) {
+function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onSelect, onChange, onEdit, onDropFiles, onMenu, onFormat, onUndo, onPasteIcon }) {
   const stage = useRef(null), clickAt = useRef(null);
   const [box, setBox] = useState({ w: 800, h: 300 });
   const t = D.TAPES[tape], L = D.segLength(seg), W = t.width;
@@ -287,7 +288,7 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
             onText=${it => onChange(s => { const o = s.items.find(i => i.id === it.id); if (o) { o.text = it.text; if (it.runs) o.runs = it.runs; else delete o.runs; } }, 'text' + it.id)}
             onDone=${() => { clickAt.current = null; onEdit(null); }}
             onMenu=${(x, y, range) => onMenu(editItem.id, x, y, range)}
-            onFormat=${(range, patch) => onFormat(editItem.id, range, patch)} onUndo=${onUndo}/>`}
+            onFormat=${(range, patch) => onFormat(editItem.id, range, patch)} onUndo=${onUndo} onPasteIcon=${onPasteIcon}/>`}
       </div>
       <div class="ruler-note">${D.TAPES[tape].name} mm tape · ${L.toFixed(0)} mm lang</div>
     </div>`;
@@ -762,7 +763,8 @@ function App() {
     const onPaste = e => {
       if (/INPUT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
       const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
-      if (files.length) { e.preventDefault(); addImages(files); }
+      if (files.length) { e.preventDefault(); addImages(files); return; }
+      if (pasteIcon(e.clipboardData?.getData('text/plain') || '')) e.preventDefault();
     };
     keyRef.current = onKey; pasteRef.current = onPaste;
   }
@@ -792,9 +794,25 @@ function App() {
     setSel(id);
     if (type === 'text') setEditing(id);
   }
+  // pasted SVG code or an icon name (mdi:lock, lucide:lock): add it as an icon. Returns true when it was one.
+  function pasteIcon(text) {
+    const t = text.trim();
+    const parsed = D.parseSvgIcon(t);
+    if (parsed) { setEditing(null); addItem('icon', parsed); toast('SVG-koden er lagt inn som ikon.'); return true; }
+    if (D.ICON_REF.test(t)) {
+      setEditing(null);
+      getJSON(`/api/icons?q=${encodeURIComponent(t)}&limit=1`).then(([i]) => {
+        if (i && i.ref === t) addItem('icon', { ref: i.ref, nodes: i.nodes, stroke: i.stroke });
+        else toast(`Fant ikke ikonet ${t}.`, 'error');
+      }).catch(e => toast(e.message, 'error'));
+      return true;
+    }
+    return false;
+  }
   async function addImages(files) {
     for (const f of files) {
       if (!f.type.startsWith('image/')) continue;
+      if (f.type === 'image/svg+xml' && !replaceFor.current && pasteIcon(await f.text())) continue;
       const orig = await D.loadImageFile(f);
       const img = await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = orig; });
       if (replaceFor.current) {
@@ -980,7 +998,7 @@ function App() {
 
           <${Canvas} seg=${seg} tape=${doc.tape} sel=${sel} editing=${editing} colours=${col} findings=${findings}
             exactPng=${exact ? exactPng : null} onSelect=${setSel} onChange=${change} onEdit=${setEditing}
-            onMenu=${openCtx} onFormat=${(id, range, patch) => formatText(id, range, patch)} onUndo=${step}
+            onMenu=${openCtx} onFormat=${(id, range, patch) => formatText(id, range, patch)} onUndo=${step} onPasteIcon=${pasteIcon}
             onDropFiles=${files => { const f = [...files]; addImages(f.filter(x => x.type.startsWith('image/'))); importLbx(f.filter(x => x.name.endsWith('.lbx'))); }}/>
 
           <${Inspector} item=${item} seg=${seg} fonts=${fonts} onChange=${change} findings=${findings}

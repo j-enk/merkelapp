@@ -200,6 +200,29 @@ class BrowserTest(unittest.TestCase):
             p.keyboard.press("Control+z")
             self.assertEqual(self.texts(p), [["Første"], ["Andre"]])
 
+    def test_paste_svg_code_and_icon_name(self):
+        lock = ('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" '
+                'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" '
+                'class="lucide lucide-lock-icon lucide-lock"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>'
+                '<path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>')
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.context.grant_permissions(["clipboard-read", "clipboard-write"])
+            p.keyboard.type("Skap")
+            p.evaluate("t => navigator.clipboard.writeText(t)", lock)
+            p.keyboard.press("Control+v")                               # while typing in the text
+            p.wait_for_function("JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0].items.some(i => i.type === 'icon')")
+            items = self.doc(p)["segments"][0]["items"]
+            self.assertEqual(items[0]["text"], "Skap")
+            icon = items[1]
+            self.assertEqual((icon["type"], icon["stroke"], icon["ref"]), ("icon", True, "lucide:lock"))
+            self.assertEqual([n[0] for n in icon["nodes"]], ["rect", "path"])
+            p.wait_for_selector(".checksum.ok")                         # nothing outside the tape
+            p.keyboard.press("Escape")
+            p.evaluate("t => navigator.clipboard.writeText(t)", "mdi:home")
+            p.keyboard.press("Control+v")
+            p.wait_for_function("JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0].items.some(i => i.ref === 'mdi:home')")
+
 
 if __name__ == "__main__":
     unittest.main()

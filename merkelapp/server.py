@@ -120,7 +120,9 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
     @app.get("/api/symbols")
     async def symbols(q: str = ""):
         from etikettor import symbols as sym
-        return [{"char": c, "name": n} for c, n in sym.search(q)[:240]]
+        from .fontcover import printable_symbol
+        # only symbols the black/white emoji font has (others fall back to grey colour emoji and vanish in print)
+        return [{"char": c, "name": n} for c, n in sym.search(q) if printable_symbol(c)][:240]
 
     @app.get("/api/icons/sets")
     async def icon_sets():

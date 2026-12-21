@@ -113,7 +113,11 @@ def _score(name: str, tags: list[str], alts: list[str]) -> int:
 
 
 def search(q: str = "", only: str | None = None, limit: int = 240) -> list[dict]:
-    words = [w for w in re.split(r"[\s,]+", q.lower().replace("mdi:", "")) if w]
+    ref = q.strip().lower()
+    if re.fullmatch(r"[a-z-]+:[a-z0-9-]+", ref) and ref.split(":")[0] in SETS \
+            and ref.split(":")[1] in load(ref.split(":")[0])["icons"]:
+        return [get(ref)]                        # an exact name such as lucide:lock
+    words = [w for w in re.split(r"[\s,]+", re.sub(r"^[a-z-]+:", "", q.lower())) if w]
     chosen = [only] if only in SETS else SETS
     if not words:
         out = [get(r) for r in POPULAR if r.split(":")[0] in chosen and r.split(":")[1] in load(r.split(":")[0])["icons"]]

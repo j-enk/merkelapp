@@ -97,6 +97,11 @@ def check_segment(svg: str, tape: int, items: list[dict], image: Optional[Image.
             size = float(it.get("size") or 0)
             if 0 < size < MIN_TEXT_PT:
                 add("warn", it, f"Teksten er veldig liten ({_nb(size)} pt) og kan bli utydelig.")
+        elif kind == "symbol":
+            from .fontcover import printable_symbol
+            if it.get("char") and not printable_symbol(it["char"]):
+                add("error", it, f"Symbolet {it['char']} finnes ikke i svart-hvitt-fonten og blir nesten borte på "
+                                 "tapen. Bytt det ut med et ikon.")
         elif kind == "image":
             crop = img.crop((round(_px(x)), round(_px(y)), round(_px(x + w)), round(_px(y + h)))).convert("L")
             hist = crop.histogram()

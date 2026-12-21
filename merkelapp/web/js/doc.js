@@ -396,16 +396,53 @@ function placeholder(it, mark) {
 
 // vector icons (24×24 nodes from the collections); only drawing elements and geometry attributes are written
 const ICON_TAGS = new Set(['path', 'circle', 'rect', 'line', 'ellipse', 'polyline', 'polygon']);
-const ICON_ATTRS = new Set(['d', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width', 'height', 'x1', 'y1', 'x2', 'y2', 'points']);
+const ICON_ATTRS = new Set(['d', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width', 'height', 'x1', 'y1', 'x2', 'y2', 'points',
+  'transform', 'fill-rule', 'clip-rule', 'fill', 'stroke', 'stroke-width']);
+const iconAttr = (k, v, ink) => (k === 'fill' || k === 'stroke') ? (v === 'none' ? 'none' : ink) : v;   // one colour: the ink
 export function iconBody(nodes, stroke, ink, weight = 2) {
   const body = (nodes || []).filter(([t]) => ICON_TAGS.has(t))
-    .map(([t, a]) => `<${t} ${Object.entries(a || {}).filter(([k]) => ICON_ATTRS.has(k)).map(([k, v]) => `${k}="${esc(v)}"`).join(' ')}/>`).join('');
+    .map(([t, a]) => `<${t} ${Object.entries(a || {}).filter(([k]) => ICON_ATTRS.has(k)).map(([k, v]) => `${k}="${esc(iconAttr(k, v, ink))}"`).join(' ')}/>`).join('');
   const paint = stroke ? `fill="none" stroke="${ink}" stroke-width="${n(weight)}" stroke-linecap="round" stroke-linejoin="round"` : `fill="${ink}"`;
   return `<g ${paint}>${body}</g>`;
 }
+// SVG code (e.g. "Copy SVG" on lucide.dev) -> {nodes, stroke, weight, viewBox, ref}, or null when it is not an icon
+export function parseSvgIcon(text) {
+  const src = (text || '').trim();
+  if (!/^(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(src)) return null;
+  const doc = new DOMParser().parseFromString(src, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (!root || root.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) return null;
+  const nodes = [];
+  const walk = (el, inherited) => {
+    for (const c of el.children) {
+      const tag = c.nodeName.toLowerCase();
+      const attrs = Object.fromEntries([...c.attributes].map(a => [a.name, a.value]));
+      if (tag === 'g') { walk(c, { ...inherited, ...pick(attrs, ['fill', 'stroke', 'stroke-width', 'fill-rule']) }); continue; }
+      if (!ICON_TAGS.has(tag)) continue;
+      const a = { ...inherited };
+      for (const [k, v] of Object.entries(attrs)) if (ICON_ATTRS.has(k)) a[k] = v;
+      nodes.push([tag, a]);
+    }
+  };
+  const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] != null).map(k => [k, o[k]]));
+  walk(root, {});
+  if (!nodes.length) return null;
+  const w = parseFloat(root.getAttribute('width')) || 24, h = parseFloat(root.getAttribute('height')) || 24;
+  const viewBox = (root.getAttribute('viewBox') || `0 0 ${w} ${h}`).trim();
+  const sv = root.getAttribute('stroke');
+  const stroke = !!sv && sv !== 'none' && root.getAttribute('fill') === 'none';
+  const cls = root.getAttribute('class') || '';
+  const names = [...cls.matchAll(/\b(lucide|tabler-icon)-([a-z0-9-]+)/g)].filter(m => !m[2].endsWith('-icon'));
+  const m = names[names.length - 1];
+  const ref = m ? (m[1] === 'lucide' ? 'lucide:' : 'tabler:') + m[2] : 'svg';
+  return { nodes, stroke, weight: parseFloat(root.getAttribute('stroke-width')) || 2, viewBox, ref };
+}
+export const ICON_REF = /^(mdi|lucide|tabler|tabler-filled):[a-z0-9-]+$/;
+
 function iconSvg(it, ink) {
   if (!it.nodes?.length) return placeholder(it, 'ikon');
-  return `<svg x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" viewBox="0 0 24 24" overflow="visible">` +
+  const vb = /^[-\d.\s,]+$/.test(it.viewBox || '') ? it.viewBox : '0 0 24 24';
+  return `<svg x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" viewBox="${vb}" overflow="visible">` +
     `${iconBody(it.nodes, it.stroke, ink, it.weight)}</svg>`;
 }
 
@@ -453,6 +490,7 @@ export function checkItems(seg) {
       const th = it.showText ? Math.min(it.h * 0.24, 3.2) * 1.1 : 0;
       Object.assign(o, { data: it.data, modules: c.modules ? c.modules.length : 1, h: it.h - th });
     }
+    if (it.type === 'symbol') o.char = it.char;
     if (it.type === 'text') o.size = Math.min(...runsOf(it).map(r => r.size ?? it.size));
     return o;
   });

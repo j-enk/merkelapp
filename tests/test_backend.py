@@ -84,6 +84,12 @@ class CheckTest(unittest.TestCase):
             {"id": "t", "kind": "text", "x": 2, "y": 0, "w": 10, "h": 12, "size": 3}])
         self.assertEqual(sorted(f["level"] for f in out), ["warn", "warn"])
 
+    def test_symbol_missing_in_black_white_font(self):
+        bad = checks.check_segment(label_svg(20, 12, ""), 12, [{"id": "s", "kind": "symbol", "x": 2, "y": 1, "w": 8, "h": 8, "char": "☠"}])
+        self.assertEqual([f["level"] for f in bad], ["error"])
+        good = checks.check_segment(label_svg(20, 12, ""), 12, [{"id": "s", "kind": "symbol", "x": 2, "y": 1, "w": 8, "h": 8, "char": "⭐"}])
+        self.assertEqual(good, [])
+
     def test_code128(self):
         self.assertTrue(set(barcodes.code128("ABC-123")["modules"]) <= {"0", "1"})
         with self.assertRaises(barcodes.BarcodeError):
