@@ -1,5 +1,6 @@
 import { html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from '../vendor/preact-htm.js';
 import * as D from './doc.js';
+import * as B from './bulk.js';
 import { getJSON, postJSON, del, Live } from './api.js';
 
 // ---------------------------------------------------------------- tape colours (from the printer status)
@@ -40,6 +41,7 @@ function printPng(tape, svg) {
   return pngCache.get(key);
 }
 
+const fmtTape = mm => { const cm = Math.round(mm / 10); return cm >= 100 ? `${(mm / 1000).toFixed(1).replace('.', ',')} m` : cm >= 10 ? `${cm} cm` : `${(mm / 10).toFixed(1).replace('.', ',')} cm`; };
 const TYPE_NAMES = { text: 'Tekst', symbol: 'Symbol', icon: 'Ikon', qr: 'QR-kode', barcode: 'Strekkode', image: 'Bilde', frame: 'Ramme' };
 const fmtTime = t => new Date(t * 1000).toLocaleString('nb-NO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
@@ -631,7 +633,7 @@ function PrintPreview({ doc, urls, colours: col, copies, mirror, chain, findings
            onKeyDown=${e => { if (e.key === 'Escape') onClose(); if (e.key === 'Enter') onPrint(); }}>
         <div class="modal-head"><b>Forhåndsvisning</b><button class="btn icon-only" onClick=${onClose}><${Icon} name="x"/></button></div>
         <p class="preview-info">
-          ${n} ${n === 1 ? 'etikett' : 'etiketter'} på ${t.name} mm tape · ${Math.round(total)} mm tape${copies > 1 ? ` per kopi (${copies} kopier)` : ''}
+          ${n} ${n === 1 ? 'etikett' : 'etiketter'} på ${t.name} mm tape · ${fmtTape(total)} tape${copies > 1 ? ` per kopi (${copies} kopier)` : ''}
           ${mirror ? ' · speilvendt' : ''}${chain ? ' · siste klippes ved neste utskrift' : ''}</p>
         <div class="preview-strip">
           ${pieces.map((p, pi) => html`
@@ -653,9 +655,92 @@ function PrintPreview({ doc, urls, colours: col, copies, mirror, chain, findings
     </div>`;
 }
 
+// ---------------------------------------------------------------- many labels from a list, a table or a series
+
+function BulkDialog({ template, tape, colours: col, otherLength, rev, onUse, onClose }) {
+  const [mode, setMode] = useState('list');
+  const [text, setText] = useState(''), [isFile, setIsFile] = useState(false);
+  const [delim, setDelim] = useState('auto'), [head, setHead] = useState(null);      // null = automatic
+  const [ser, setSer] = useState({ before: '', from: '1', to: '10', after: '' });
+  const file = useRef(null);
+  const fields = useMemo(() => B.fieldsOf(template), [template]);
+  const target = B.targetOf(template);
+
+  const table = useMemo(() => {
+    if (mode === 'series') { try { return { rows: B.series(ser.from, ser.to, ser.before, ser.after) }; } catch (e) { return { rows: [], error: e.message }; } }
+    const all = B.parseTable(text, delim === 'auto' ? B.detectDelimiter(text, isFile, fields) : delim);
+    const hasHead = head ?? B.isHeader(all[0], fields);
+    return { header: hasHead ? all[0] : null, hasHead, rows: hasHead ? all.slice(1) : all };
+  }, [mode, text, isFile, delim, head, ser, fields]);
+  const tooMany = table.rows.length > B.MAX_LABELS;
+  const made = useMemo(() => B.makeLabels(template, tape, table.rows.slice(0, B.MAX_LABELS), table.header), [template, tape, table, rev]);
+  const segs = made.segments, n = segs.length;
+  const total = segs.reduce((a, s) => a + D.segLength(s), 0);
+  const svgs = useMemo(() => segs.map(s => D.segmentSvg(s, tape, { bg: col.bg, ink: col.ink })), [segs, col.bg, col.ink]);
+  const pending = B.codesPending(segs), badCodes = B.codeErrors(segs), long = B.tooLong(segs);
+  const tooMuchTape = total + otherLength > B.MAX_ROW_MM;
+
+  const problems = [
+    table.error,
+    tooMany && `Listen har ${table.rows.length} rader. Høyst ${B.MAX_LABELS} etiketter om gangen: del den opp.`,
+    tooMuchTape && `Raden blir lengre enn ${B.MAX_ROW_MM / 1000} meter. Del den opp.`,
+  ].filter(Boolean);
+  const warnings = [
+    n > 0 && made.missing.length > 0 && `Fant ingen kolonne for ${made.missing.map(f => `{${f}}`).join(', ')}.`,
+    badCodes > 0 && `${badCodes} ${badCodes === 1 ? 'kode' : 'koder'} kan ikke lages av teksten i listen.`,
+    long > 0 && `${long} ${long === 1 ? 'etikett får' : 'etiketter får'} ikke plass på den faste lengden.`,
+  ].filter(Boolean);
+  const where = fields.length ? `Feltene ${fields.map(f => `{${f}}`).join(', ')} på etiketten fylles ut.`
+    : target?.type === 'qr' ? 'Hver rad blir innholdet i QR-koden.' : target?.type === 'barcode' ? 'Hver rad blir innholdet i strekkoden.'
+    : target?.text?.trim() ? `Hver rad erstatter teksten «${target.text.split('\n')[0].slice(0, 30)}». Resten av etiketten blir lik.` : 'Hver rad blir teksten på en etikett.';
+  const ready = n > 0 && !problems.length && !pending;
+  const use = () => { if (ready) onUse(segs); };
+  const openFile = async f => { if (!f) return; setText(B.decodeText(await f.arrayBuffer())); setIsFile(true); setDelim('auto'); setHead(null); };
+  const serField = (k, cap, w) => html`<label class="field">${cap}<input class="mono" name=${k} style=${{ width: w + 'px' }} value=${ser[k]} onInput=${e => setSer({ ...ser, [k]: e.target.value })}/></label>`;
+
+  return html`
+    <div class="modal-bg" onPointerDown=${onClose}>
+      <div class="modal wide bulk" onPointerDown=${e => e.stopPropagation()}
+           onKeyDown=${e => { e.stopPropagation(); if (e.key === 'Escape') onClose(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); use(); } }}>
+        <div class="modal-head"><b>Flere etiketter</b><button class="btn icon-only" title="Lukk" onClick=${onClose}><${Icon} name="x"/></button></div>
+        <div class="bulk-body">
+          <div class="bulk-line">
+            <button class=${'chip' + (mode === 'list' ? ' on' : '')} onClick=${() => setMode('list')}>Liste eller tabell</button>
+            <button class=${'chip' + (mode === 'series' ? ' on' : '')} onClick=${() => setMode('series')}>Nummerserie</button>
+          </div>
+          ${mode === 'list' ? html`
+            <textarea autofocus rows="7" spellcheck="false" placeholder=${'Én etikett per linje. Lim inn en liste, eller celler fra Excel.\n\nSalt\nPepper\nKanel'}
+              value=${text} onInput=${e => { setText(e.target.value); if (!e.target.value) setIsFile(false); }}
+              onDragOver=${e => e.preventDefault()} onDrop=${e => { const f = e.dataTransfer.files[0]; if (f) { e.preventDefault(); openFile(f); } }}></textarea>
+            <div class="bulk-line">
+              <button class="btn" onClick=${() => file.current.click()}>Åpne CSV-fil …</button>
+              <input type="file" ref=${file} accept=".csv,.tsv,.txt,text/csv,text/plain" hidden onChange=${e => { openFile(e.target.files[0]); e.target.value = ''; }}/>
+              <label class="field">Kolonner deles av <select value=${delim} onChange=${e => setDelim(e.target.value)}>
+                <option value="auto">Automatisk</option><option value=";">Semikolon</option><option value=",">Komma</option>
+                <option value=${'\t'}>Tabulator</option><option value="">Ingenting (én kolonne)</option></select></label>
+              <label class="check"><input type="checkbox" checked=${!!table.hasHead} onChange=${e => setHead(e.target.checked)}/> Første linje er overskrifter</label>
+            </div>`
+          : html`<div class="bulk-line">
+              ${serField('before', 'Tekst foran', 130)}${serField('from', 'Fra', 64)}${serField('to', 'Til', 64)}${serField('after', 'Tekst bak', 130)}
+            </div><div class="hint">Tall (1 til 24 eller 01 til 24), bokstaver (A til F) eller begge deler (A1 til D6).</div>`}
+          <div class="hint">${where}${fields.length ? '' : ' Vil du fylle ut flere steder, skriv felt som {navn} og {hylle} på etiketten først, også i QR-koden. {nr} teller 1, 2, 3 …'}</div>
+          ${problems.map(m => html`<div class="bulk-msg error"><${Icon} name="x"/>${m}</div>`)}
+          ${warnings.map(m => html`<div class="bulk-msg warn"><${Icon} name="warn"/>${m}</div>`)}
+          <div class="bulk-list">${svgs.map((svg, i) => html`<${Svg} key=${i} cls="thumb-svg" svg=${svg} style=${{ width: D.segLength(segs[i]) / D.TAPES[tape].width * 40 + 'px' }}/>`)}</div>
+        </div>
+        <div class="preview-actions">
+          <span class="muted">${n ? `${n} ${n === 1 ? 'etikett' : 'etiketter'} · ${fmtTape(total)} tape. Erstatter etiketten du står på (Ctrl+Z angrer).` : ''}</span>
+          <div class="spacer"></div>
+          <button class="btn" onClick=${onClose}>Avbryt</button>
+          <button class="btn primary" disabled=${!ready} onClick=${use}>${pending ? 'Lager koder …' : n ? `Lag ${n} ${n === 1 ? 'etikett' : 'etiketter'}` : 'Lag etiketter'}</button>
+        </div>
+      </div>
+    </div>`;
+}
+
 // ---------------------------------------------------------------- row of labels
 
-function Row({ doc, cur, colours: col, exact, onSelect, onCut, onAdd, onMenu, onRestart }) {
+function Row({ doc, cur, colours: col, exact, onSelect, onCut, onAdd, onBulk, onMenu, onRestart }) {
   return html`
     <div class="row">
       <div class="row-scroll">
@@ -670,6 +755,7 @@ function Row({ doc, cur, colours: col, exact, onSelect, onCut, onAdd, onMenu, on
                     style=${{ width: (D.segLength(s) / D.TAPES[doc.tape].width) * 40 + 'px' }}/>`}
           </button>`)}
         <button class="add-seg" onClick=${onAdd} title="Legg til en etikett til i rekken"><${Icon} name="plus"/> Legg til etikett</button>
+        <button class="add-many" onClick=${onBulk} title="Lag mange like etiketter fra en liste, Excel, CSV eller en nummerserie"><${Icon} name="copy"/> Flere etiketter …</button>
       </div>
       <button class="btn ghost restart" onClick=${onRestart} title="Fjern alt og begynn med en tom etikett (kan angres med Ctrl+Z)"><${Icon} name="restart"/> Start på nytt</button>
     </div>`;
@@ -780,7 +866,8 @@ function App() {
   const [ctx, setCtx] = useState(null);
   const [fontPicker, setFontPicker] = useState(null);    // {id, range}: where a chosen font goes           // right-click menu: {id, x, y, range}
   const [symbolFor, setSymbolFor] = useState(null);     // 'new' | item id
-  const [, bump] = useState(0);
+  const [rev, bump] = useState(0);                     // counts fonts and codes that have arrived
+  const [bulk, setBulk] = useState(null);               // the label that "Flere etiketter" starts from
   const undo = useRef({ stack: [], i: -1, key: null, at: 0 });
   const docRef = useRef(null);          // always the newest document (event handlers must not see old ones)
   const curRef = useRef(0);
@@ -880,11 +967,12 @@ function App() {
   // ---- print check (server renders exactly as printed and reads the codes back)
   useEffect(() => {
     if (!doc) return;
+    let alive = true;                               // a slow answer (many labels) must not replace a newer one
     const t = setTimeout(() => {
       postJSON('/api/check', { tape: doc.tape, segments: doc.segments.map(s => ({ svg: D.segmentSvg(s, doc.tape, { print: true }), items: D.checkItems(s) })) })
-        .then(r => setChecks(r.segments)).catch(() => {});
+        .then(r => { if (alive) setChecks(r.segments); }).catch(() => {});
     }, 500);
-    return () => clearTimeout(t);
+    return () => { alive = false; clearTimeout(t); };
   }, [doc]);
 
   useEffect(() => {
@@ -966,6 +1054,7 @@ function App() {
   const col = colours(status?.connected ? status : null);
   const pieces = 1 + doc.cuts.filter(Boolean).length;
   const empty = doc.segments.every(D.isEmpty);
+  const usedTape = empty ? 0 : doc.segments.reduce((a, s) => a + D.segLength(s), 0) * copies;
   const mismatch = status?.connected && status.tape && status.tape !== doc.tape;
   const blocked = !online ? 'Ingen kontakt med serveren' : !status?.connected ? 'Skriveren er ikke tilkoblet'
     : !status.ok ? status.summary : mismatch ? `Skriveren har ${D.TAPES[status.tape]?.name} mm tape` : empty ? 'Etiketten er tom' : '';
@@ -1042,6 +1131,12 @@ function App() {
     goSeg(cur + 1); setSel(null);
     const t = d.segments[cur + 1].items.find(i => i.type === 'text' && !i.text);
     setEditing(t ? t.id : null);
+  }
+  function openBulk() { setMenu(null); setEditing(null); setSel(null); setBulk(D.clone(docRef.current.segments[cur])); }
+  function useBulk(segs) {                                  // the current label becomes many
+    changeDoc(dd => { dd.segments.splice(cur, 1, ...segs); dd.cuts.splice(cur, 0, ...Array(segs.length - 1).fill(true)); });
+    setBulk(null); setSel(null); setEditing(null);
+    toast(`${segs.length} ${segs.length === 1 ? 'etikett' : 'etiketter'} er klare. Se over dem og skriv ut.`, 'ok');
   }
   function segMenu(i, x, y) { setMenu({ i, x, y }); }
   function segAction(act, i) {
@@ -1153,6 +1248,7 @@ function App() {
                           <span class="muted">${stColour}</span>` : html`<span class="warn-text">${status.summary}</span>`}`
           : html`<span class="muted">${online ? status?.summary : 'Ingen kontakt med serveren …'}</span>`}
         </div>
+        <div class="tape-use" title="Så mye tape hele raden bruker, medregnet antall kopier. Skriveren mater i tillegg fram litt tape før den første etiketten.">Tapeforbruk <b>${fmtTape(usedTape)}</b></div>
         <div class="spacer"></div>
         <label class="tape-select">Tape
           <select value=${tapeMode} onChange=${e => { const v = e.target.value === 'auto' ? 'auto' : Number(e.target.value); setTapeMode(v); LS.set('tapeMode', v); }}>
@@ -1163,6 +1259,7 @@ function App() {
           <button class="btn icon-only" onClick=${e => { e.stopPropagation(); setMenu(menu === 'main' ? null : 'main'); }}><${Icon} name="menu"/></button>
           ${menu === 'main' && html`<div class="menu right">
             <button onClick=${restart}>Start på nytt</button>
+            <button onClick=${openBulk}>Flere etiketter …</button>
             <button onClick=${() => { setMenu(null); lbxInput.current.click(); }}>Åpne P-touch-fil (.lbx) …</button>
             <button onClick=${() => { setMenu(null); setEditing(null); setPreview(true); }}>Forhåndsvisning …</button>
             <button onClick=${exportPng}>Last ned som bilde (PNG)</button>
@@ -1178,7 +1275,7 @@ function App() {
           onDeleteTemplate=${async t => { if (confirm(`Slette malen «${t.title}»?`)) { await del('/api/templates/' + t.id); reloadLibrary(); } }}/>
 
         <main class="work">
-          <${Row} doc=${doc} cur=${cur} colours=${col} exact=${exact ? exactPngs : null} onSelect=${selectSeg} onAdd=${() => addSegment()} onMenu=${segMenu} onRestart=${restart}
+          <${Row} doc=${doc} cur=${cur} colours=${col} exact=${exact ? exactPngs : null} onSelect=${selectSeg} onAdd=${() => addSegment()} onBulk=${openBulk} onMenu=${segMenu} onRestart=${restart}
             onCut=${i => changeDoc(d => { d.cuts[i] = !d.cuts[i]; })}/>
           ${menu && typeof menu === 'object' && html`<div class="menu" style=${{ left: menu.x + 'px', top: menu.y + 'px', position: 'fixed' }}>
             <button onClick=${() => segAction('dup', menu.i)}>Dupliser</button>
@@ -1246,6 +1343,8 @@ function App() {
         });
         setSymbolFor(null);
       }}/>`}
+      ${bulk && html`<${BulkDialog} template=${bulk} tape=${doc.tape} colours=${col} rev=${rev} onUse=${useBulk} onClose=${() => setBulk(null)}
+        otherLength=${doc.segments.reduce((a, s, i) => a + (i === cur ? 0 : D.segLength(s)), 0)}/>`}
       ${preview && html`<${PrintPreview} doc=${doc} urls=${exactPngs} colours=${col} copies=${copies} mirror=${mirror} chain=${chain}
         findings=${allFindings} printing=${printing} onClose=${() => setPreview(false)} onPrint=${() => doPrint(doc, true)}/>`}
       ${ctx && seg.items.some(i => i.id === ctx.id) && html`<${ContextMenu} key=${ctx.id + ctx.x + ',' + ctx.y} ctx=${ctx}

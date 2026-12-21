@@ -9,6 +9,21 @@ Raspberry Pi, slik at alle i huset kan skrive ut etiketter fra mobilen.
 
 Laget for PT-P700/P750W-klassen og alle TZe-bredder fra 3,5 til 24 mm.
 
+![Hovedvisningen: rad med tre etiketter, og en etikett med tekst og QR-kode på gul tape](docs/images/hovedvisning.png)
+
+<details>
+<summary>Flere skjermbilder</summary>
+
+**Flere etiketter** fra en liste, Excel, CSV eller en nummerserie:
+
+![Dialogen «Flere etiketter» med en tabell og seks ferdig utfylte etiketter](docs/images/flere-etiketter.png)
+
+**Forhåndsvisning**, nøyaktig slik det skrives ut:
+
+![Forhåndsvisning av tre etiketter med klippemerker](docs/images/forhandsvisning.png)
+
+</details>
+
 ## Funksjoner
 
 - **Etiketten er et SVG-dokument.** Nettleseren viser og redigerer det, og serveren skriver ut det samme SVG-et.
@@ -29,6 +44,9 @@ Laget for PT-P700/P750W-klassen og alle TZe-bredder fra 3,5 til 24 mm.
   «lys» og «ruter». Emoji finnes fortsatt i egen fane.
 - **Flere etiketter i rekke:** ✂ mellom to etiketter betyr at det klippes der, 🔗 betyr at de henger sammen. Hele
   raden går til skriveren som én jobb.
+- **Flere etiketter på én gang:** lim inn en liste eller celler fra Excel, åpne en CSV-fil, eller lag en nummerserie
+  (1–24, A1–D6). Skriv felt som `{navn}` og `{hylle}` på etiketten, så fylles de ut fra kolonnene, også i QR-koder og
+  strekkoder. `{nr}` teller etikettene.
 - **Fonter:** alle fonter som er installert på maskinen serveren kjører på, pluss fonter fra Google Fonts. Fonter
   fra Google legger du til med «Flere fonter …» (ved fontvalget eller i høyreklikkmenyen). De lagres i
   `~/.local/share/merkelapp/fonts`, og både skjermen og utskriften bruker dem med en gang.
@@ -82,7 +100,7 @@ bruker gir `packaging/60-merkelapp-ptouch.rules` (gruppen `plugdev`).
 | `merkelapp/convert.py` | `.lbx` → Merkelapp-dokument (dokumentformatet er beskrevet her) |
 | `merkelapp/gfonts.py` | Google Fonts: katalog, nedlasting, fontfiler for skjerm og utskrift |
 | `merkelapp/icons/` | ikonsamlingene (pakket av `tools/build_icons.py`, med lisensene) og søket |
-| `merkelapp/web/` | nettappen: Preact + htm uten byggesteg; `js/doc.js` er modellen, layout og SVG |
+| `merkelapp/web/` | nettappen: Preact + htm uten byggesteg; `js/doc.js` er modellen, layout og SVG, `js/bulk.js` lager mange etiketter fra en liste |
 
 ## Lisens
 
