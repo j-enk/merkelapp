@@ -89,7 +89,7 @@ export function newItem(type, tape, seg, props = {}) {
   const t = TAPES[tape];
   const base = { id: uid(), type, x: freeX(seg, type), y: t.margin, w: 10, h: t.printable };
   if (type === 'text') Object.assign(base, { text: 'Tekst', font: 'Liberation Sans', size: 12, bold: false,
-    italic: false, underline: false, align: 'left', autoSize: true, autoWidth: true });
+    italic: false, underline: false, align: 'left', valign: 'middle', autoSize: true, autoWidth: true });
   if (type === 'symbol') Object.assign(base, { char: '⭐' });
   if (type === 'qr') Object.assign(base, { data: 'https://' });
   if (type === 'barcode') Object.assign(base, { data: '12345678', showText: true, module: 2 });
@@ -113,11 +113,115 @@ export function segLength(seg) {
 }
 export const lines = text => (text || '').replace(/\n+$/, '').split('\n');
 
+// ---------------------------------------------------------------- rich text
+// A text element has a base style (font, size, bold, italic, underline) and optionally `runs`: [{text, ...overrides}]
+// that together spell `text`. Overrides are stored only where they differ from the base; without any, `runs` is absent.
+
+export const STYLE_KEYS = ['font', 'size', 'bold', 'italic', 'underline'];
+export const runsOf = it => (it.runs && it.runs.length ? it.runs : [{ text: it.text || '' }]);
+export const effStyle = (it, r) => Object.fromEntries(STYLE_KEYS.map(k => [k, r[k] ?? it[k]]));
+
+export function normRuns(it) {
+  const out = [];
+  for (const r of runsOf(it)) {
+    if (!r.text) continue;
+    const o = { text: r.text };
+    for (const k of STYLE_KEYS) if (r[k] !== undefined && r[k] !== it[k]) o[k] = r[k];
+    const p = out[out.length - 1];
+    if (p && STYLE_KEYS.every(k => p[k] === o[k])) p.text += o.text; else out.push(o);
+  }
+  it.text = out.map(r => r.text).join('');
+  if (out.some(r => STYLE_KEYS.some(k => r[k] !== undefined))) it.runs = out; else delete it.runs;
+  return it;
+}
+
+function splitRuns(runs, pos) {
+  const out = []; let i = 0;
+  for (const r of runs) {
+    const e = i + r.text.length;
+    if (pos > i && pos < e) out.push({ ...r, text: r.text.slice(0, pos - i) }, { ...r, text: r.text.slice(pos - i) });
+    else out.push({ ...r });
+    i = e;
+  }
+  return out;
+}
+const overrides = r => Object.fromEntries(STYLE_KEYS.filter(k => r[k] !== undefined).map(k => [k, r[k]]));
+
+// replace text[start, end) with str; the new text takes the style of the character before (or `style` on top)
+export function spliceText(it, start, end, str, style = null) {
+  const runs = splitRuns(splitRuns(runsOf(it), start), end);
+  const out = []; let pos = 0, inherit = null, at = -1;
+  for (const r of runs) {
+    const e = pos + r.text.length;
+    if (e <= start) { out.push(r); if (r.text.length) inherit = r; }
+    else if (pos >= end) { if (at < 0) { at = out.length; if (!inherit) inherit = r; } out.push(r); }
+    pos = e;
+  }
+  if (at < 0) at = out.length;
+  if (str) out.splice(at, 0, { ...(inherit ? overrides(inherit) : {}), ...(style || {}), text: str });
+  it.runs = out;
+  return normRuns(it);
+}
+
+// set style keys for text[start, end); the whole text (or start == null) changes the base style
+export function styleRange(it, start, end, patch) {
+  const len = (it.text || '').length;
+  if (start == null || (start <= 0 && end >= len) || start >= end) {
+    Object.assign(it, patch);
+    if (it.runs) for (const r of it.runs) for (const k of Object.keys(patch)) delete r[k];
+  } else {
+    const runs = splitRuns(splitRuns(runsOf(it), start), end);
+    let pos = 0;
+    for (const r of runs) { const e = pos + r.text.length; if (pos >= start && e <= end) Object.assign(r, patch); pos = e; }
+    it.runs = runs;
+  }
+  if ('size' in patch) it.autoSize = false;
+  return normRuns(it);
+}
+
+// style of text[start, end): value per key, or null where it is mixed
+export function rangeStyle(it, start = null, end = null) {
+  const len = (it.text || '').length;
+  if (start == null) { start = 0; end = len; }
+  if (start === end) { start = Math.max(0, start - 1); end = Math.min(len, start + 1); }
+  const out = {}; let pos = 0, first = true;
+  for (const r of runsOf(it)) {
+    const e = pos + r.text.length;
+    if ((e > start && pos < end) || (len === 0)) {
+      const st = effStyle(it, r);
+      for (const k of STYLE_KEYS) out[k] = first ? st[k] : out[k] === st[k] ? out[k] : null;
+      first = false;
+    }
+    pos = e;
+  }
+  return first ? effStyle(it, {}) : out;
+}
+
+export function scaleSizes(it, k) {
+  if (it.runs) for (const r of it.runs) if (r.size) r.size = Math.max(3, Math.round(r.size * k * 2) / 2);
+}
+
+// the displayed lines, each a list of {text, st} pieces (st = effective style); trailing empty lines are dropped
+export function lineRuns(it) {
+  const n = lines(it.text).length, out = [[]];
+  for (const r of runsOf(it)) {
+    const st = effStyle(it, r), parts = r.text.split('\n');
+    parts.forEach((p, i) => {
+      if (i > 0) out.push([]);
+      if (p) out[out.length - 1].push({ text: p, st });
+    });
+    if (!r.text && !out[out.length - 1].length) out[out.length - 1].push({ text: '', st });
+  }
+  return out.slice(0, n).map(l => (l.length ? l : [{ text: '', st: effStyle(it, {}) }]));
+}
+export const lineHeights = it => lineRuns(it).map(l => Math.max(...l.map(p => p.st.size)) * PT * LINE);
+const lineWidth = l => l.reduce((a, p) => a + textWidth(p.text, p.st.font, p.st.size, p.st.bold, p.st.italic), 0);
+
 // natural width of an element (mm) or null = keep
 function wantedWidth(it, tape) {
   const t = TAPES[tape];
   if (it.type === 'text' && it.autoWidth) {
-    const w = Math.max(...lines(it.text).map(l => textWidth(l, it.font, it.size, it.bold, it.italic)));
+    const w = Math.max(...lineRuns(it).map(lineWidth));
     return Math.max(3, w + 0.4);
   }
   if (it.type === 'symbol') return Math.max(2, textWidth(it.char, 'Noto Emoji', symbolSize(it), false, false) + 0.4);
@@ -151,7 +255,7 @@ export function layout(seg, tape) {
       it.y = t.margin; it.h = t.printable;
     }
     if (it.type === 'text') {
-      const need = lines(it.text).length * it.size * PT * LINE;
+      const need = lineHeights(it).reduce((a, b) => a + b, 0);
       if (it.h < need) { const c = it.y + it.h / 2; it.h = need; it.y = c - need / 2; }
     }
     if (it.type === 'qr') {
@@ -194,7 +298,7 @@ export function convertTape(doc, to) {
     for (const it of seg.items) {
       it.x = MARGIN + (it.x - MARGIN) * k; it.w *= k;
       it.y = b.margin + (it.y - a.margin) * k; it.h *= k;
-      if (it.type === 'text' && !it.autoSize) it.size = Math.max(4, Math.round(it.size * k * 2) / 2);
+      if (it.type === 'text' && !it.autoSize) { it.size = Math.max(4, Math.round(it.size * k * 2) / 2); scaleSizes(it, k); }
       if (it.type === 'frame') it.stroke = Math.max(0.2, it.stroke * Math.min(1, k));
     }
     if (seg.length) seg.length *= k;
@@ -213,17 +317,39 @@ export function isEmpty(seg) {
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const n = v => (Math.round(v * 1000) / 1000).toString();
 
+// top of the text block inside the element's box (vertical alignment)
+export function textTop(it, total = lineHeights(it).reduce((a, b) => a + b, 0)) {
+  return it.valign === 'top' ? it.y : it.valign === 'bottom' ? it.y + it.h - total : it.y + it.h / 2 - total / 2;
+}
+
+// place an element at the top / middle / bottom of the printable band
+export function placeV(it, tape, where) {
+  const t = TAPES[tape];
+  it.y = where === 'top' ? t.margin : where === 'bottom' ? t.margin + t.printable - it.h : t.margin + (t.printable - it.h) / 2;
+  if (it.type === 'qr' || it.type === 'barcode') it.y = snapDot(it.y);
+}
+
 function textSvg(it, ink) {
-  const ls = lines(it.text), lh = it.size * PT * LINE, fs = it.size * PT;
-  const cy = it.y + it.h / 2;
+  const ls = lineRuns(it), hs = lineHeights(it), total = hs.reduce((a, b) => a + b, 0);
   const [x, anchor] = it.align === 'center' ? [it.x + it.w / 2, 'middle'] : it.align === 'right' ? [it.x + it.w, 'end'] : [it.x, 'start'];
+  let top = textTop(it, total);
   const spans = ls.map((l, i) => {
-    const y = cy + (i - (ls.length - 1) / 2) * lh + CAP * fs;
-    return `<tspan x="${n(x)}" y="${n(y)}">${esc(l) || ' '}</tspan>`;
+    const y = top + hs[i] / 2 + CAP * (hs[i] / LINE);
+    top += hs[i];
+    // underline is set per piece: a decoration on an outer element cannot be switched off inside it
+    const pieces = l.map(p => {
+      const a = [];
+      if (p.st.font !== it.font) a.push(`font-family="${esc(p.st.font)}"`);
+      if (p.st.size !== it.size) a.push(`font-size="${n(p.st.size * PT)}"`);
+      if (!!p.st.bold !== !!it.bold) a.push(`font-weight="${p.st.bold ? 700 : 400}"`);
+      if (!!p.st.italic !== !!it.italic) a.push(`font-style="${p.st.italic ? 'italic' : 'normal'}"`);
+      if (p.st.underline) a.push('text-decoration="underline"');
+      return `<tspan${a.length ? ' ' + a.join(' ') : ''}>${esc(p.text) || ' '}</tspan>`;
+    }).join('');
+    return `<tspan x="${n(x)}" y="${n(y)}">${pieces}</tspan>`;
   }).join('');
-  return `<text xml:space="preserve" font-family="${esc(it.font)}" font-size="${n(fs)}" font-weight="${it.bold ? 700 : 400}"` +
-    ` font-style="${it.italic ? 'italic' : 'normal'}"${it.underline ? ' text-decoration="underline"' : ''}` +
-    ` text-anchor="${anchor}" fill="${ink}">${spans}</text>`;
+  return `<text xml:space="preserve" font-family="${esc(it.font)}" font-size="${n(it.size * PT)}" font-weight="${it.bold ? 700 : 400}"` +
+    ` font-style="${it.italic ? 'italic' : 'normal'}" text-anchor="${anchor}" fill="${ink}">${spans}</text>`;
 }
 
 function qrSvg(it, ink) {
@@ -309,7 +435,7 @@ export function checkItems(seg) {
       const th = it.showText ? Math.min(it.h * 0.24, 3.2) * 1.1 : 0;
       Object.assign(o, { data: it.data, modules: c.modules ? c.modules.length : 1, h: it.h - th });
     }
-    if (it.type === 'text') o.size = it.size;
+    if (it.type === 'text') o.size = Math.min(...runsOf(it).map(r => r.size ?? it.size));
     return o;
   });
 }

@@ -108,6 +108,64 @@ class BrowserTest(unittest.TestCase):
             im = [i for i in seg["items"] if i["type"] == "image"][0]
             self.assertAlmostEqual(im["w"] / im["h"], 2.0, places=1)
 
+    def item(self, page, i=0):
+        return self.doc(page)["segments"][0]["items"][i]
+
+    def test_format_selection_and_whole_text(self):
+        with Server(tape=24) as srv:
+            p = self.open(srv)
+            p.keyboard.type("Hei verden")
+            p.keyboard.press("Control+Shift+ArrowLeft")                # select "verden"
+            p.keyboard.press("Control+b")
+            it = self.item(p)
+            self.assertEqual(it["text"], "Hei verden")
+            self.assertEqual(it["runs"], [{"text": "Hei "}, {"text": "verden", "bold": True}])
+            p.keyboard.press("End")
+            p.keyboard.type("!")                                        # typed text continues the style before it
+            self.assertEqual(self.item(p)["runs"][-1], {"text": "verden!", "bold": True})
+            p.keyboard.press("Home")
+            p.keyboard.press("Shift+ArrowRight")
+            p.keyboard.press("Shift+ArrowRight")
+            p.keyboard.press("Shift+ArrowRight")                        # "Hei"
+            p.click(".inline", button="right", position={"x": 5, "y": 10})
+            # a right click may move the caret; select again and use the menu
+            p.keyboard.press("Escape")
+            p.click(".hit.text", button="right")
+            p.wait_for_selector(".ctx")
+            self.assertIn("Hele teksten", p.inner_text(".ctx"))
+            p.select_option(".ctx-font", "Liberation Serif")
+            p.click(".ctx .tog.italic")
+            p.click(".ctx [title='Nederst']")
+            it = self.item(p)
+            self.assertEqual((it["font"], it["italic"], it["valign"]), ("Liberation Serif", True, "bottom"))
+            self.assertEqual(it["runs"], [{"text": "Hei "}, {"text": "verden!", "bold": True}])
+            p.keyboard.press("Escape")
+            p.wait_for_function("!document.querySelector('.ctx')")
+            svg = p.evaluate("import('/static/js/doc.js').then(D => D.segmentSvg(JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0], 24, {print: true}))")
+            self.assertIn('font-weight="700">verden!</tspan>', svg)
+            self.assertIn('font-family="Liberation Serif"', svg)
+
+    def test_menu_on_selection_while_editing(self):
+        with Server(tape=24) as srv:
+            p = self.open(srv)
+            p.keyboard.type("Kabel A")
+            p.keyboard.press("Shift+ArrowLeft")                         # select "A"
+            box = p.locator(".inline").bounding_box()
+            p.mouse.click(box["x"] + box["width"] - 4, box["y"] + box["height"] / 2, button="right")
+            p.wait_for_selector(".ctx")
+            self.assertIn("Markert tekst (1 tegn)", p.inner_text(".ctx"))
+            p.click(".ctx .tog.underline")
+            p.click(".ctx-size button[title='Større']")
+            it = self.item(p)
+            self.assertEqual(it["runs"][0], {"text": "Kabel "})
+            self.assertTrue(it["runs"][1]["underline"])
+            self.assertEqual(it["runs"][1]["size"], it["size"] + 1)
+            self.assertFalse(it["autoSize"])
+            self.assertTrue(p.is_visible(".inline"))                    # still editing
+            p.keyboard.press("Control+z")
+            p.keyboard.press("Control+z")
+            self.assertNotIn("runs", self.item(p))
+
 
 if __name__ == "__main__":
     unittest.main()

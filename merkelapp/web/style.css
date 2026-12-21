@@ -116,7 +116,21 @@ input[type=number] { width: 70px; }
 .handle { fill: white; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .h-tl, .h-br { cursor: nwse-resize; } .h-tr, .h-bl { cursor: nesw-resize; } .h-t, .h-b { cursor: ns-resize; } .h-l, .h-r { cursor: ew-resize; }
 .inline { position: absolute; z-index: 5; margin: 0; padding: 0; border: 0; outline: 1.5px solid var(--accent); outline-offset: 2px;
-  background: transparent; resize: none; overflow: hidden; white-space: pre; caret-color: var(--accent); }
+  background: transparent; white-space: pre; caret-color: var(--accent); cursor: text; }
+.inline ::selection { background: rgba(31, 111, 235, .3); }
+.ctx { display: flex; flex-direction: column; gap: 2px; padding: 8px; min-width: 250px; z-index: 60; }
+.ctx-head { font-size: 12px; color: var(--muted); padding: 0 2px 4px; }
+.ctx-row { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
+.ctx-label { color: var(--muted); font-size: 13px; margin-right: auto; padding-left: 2px; }
+.ctx-font { flex: 1; min-width: 150px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+.ctx-size { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.ctx-size button { padding: 4px 9px !important; border-radius: 0 !important; }
+.ctx-size input { width: 58px; border: 0; border-left: 1px solid var(--line); border-right: 1px solid var(--line); text-align: center; background: var(--panel); }
+.ctx .seg .tog { padding: 5px 9px; text-align: center; }
+.ctx .tog .icon, .inspector .tog .icon { width: 16px; height: 16px; vertical-align: middle; }
+.ctx-sep { border-top: 1px solid var(--line); margin: 4px 0; }
+.ctx > button { display: flex; justify-content: space-between; }
+.ctx > button small { color: var(--muted); }
 .badge { position: absolute; z-index: 4; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; color: white; pointer-events: auto; }
 .badge .icon { width: 12px; height: 12px; stroke-width: 3; }
 .badge.ok { background: var(--ok); } .badge.warn { background: var(--warn); } .badge.error { background: var(--err); }

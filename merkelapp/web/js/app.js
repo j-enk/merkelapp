@@ -1,4 +1,4 @@
-import { html, render, useState, useEffect, useRef, useMemo, useCallback } from '../vendor/preact-htm.js';
+import { html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from '../vendor/preact-htm.js';
 import * as D from './doc.js';
 import { getJSON, postJSON, del, Live } from './api.js';
 
@@ -45,7 +45,9 @@ function Icon({ name }) {
     menu: 'M4 7h16M4 12h16M4 17h16', search: 'M11 18a7 7 0 110-14 7 7 0 010 14zM20 20l-4-4', scissors: 'M6 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12',
     link: 'M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
     check: 'M5 12l5 5L20 7', warn: 'M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z', x: 'M6 6l12 12M18 6L6 18',
-    copy: 'M9 9h11v11H9zM5 15H4V4h11v1', left: 'M15 18l-6-6 6-6', right: 'M9 18l6-6-6-6', bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
+    copy: 'M9 9h11v11H9zM5 15H4V4h11v1', 'al-left': 'M4 6h16M4 10h10M4 14h16M4 18h10', 'al-center': 'M4 6h16M7 10h10M4 14h16M7 18h10',
+    'al-right': 'M4 6h16M10 10h10M4 14h16M10 18h10', 'v-top': 'M4 4h16M8 8h8v7H8z', 'v-middle': 'M3 12h4M17 12h4M8 7h8v10H8z',
+    'v-bottom': 'M4 20h16M8 9h8v7H8z', left: 'M15 18l-6-6 6-6', right: 'M9 18l6-6-6-6', bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
   }[name] || '';
   return html`<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d=${P}/></svg>`;
 }
@@ -56,10 +58,169 @@ function Toasts({ toasts }) {
 
 // ---------------------------------------------------------------- canvas
 
+// ---------------------------------------------------------------- text editor on the label
+// A contenteditable box showing the styled pieces (runs). Every edit is done on the model (beforeinput is cancelled)
+// and the box is redrawn from it, so the box can never hold anything the label cannot print.
+
+let activeEditor = null;          // the open editor: {id, insert(text), focus()}
+
+const escH = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const spanCss = (st, z) => `font-family:"${st.font}";font-size:${st.size * D.PT * z}px;line-height:${D.LINE};` +
+  `font-weight:${st.bold ? 700 : 400};font-style:${st.italic ? 'italic' : 'normal'};text-decoration:${st.underline ? 'underline' : 'none'}`;
+const editorHtml = (it, z) => D.runsOf(it).map(r => `<span style='${spanCss(D.effStyle(it, r), z)}'>${escH(r.text)}</span>`).join('') + '<br>';
+
+function textOffset(root, node, off) {
+  const r = document.createRange();
+  r.setStart(root, 0);
+  try { r.setEnd(node, off); } catch { return 0; }
+  return r.toString().length;
+}
+function getSel(root) {
+  const s = getSelection();
+  if (!s.rangeCount || !root.contains(s.anchorNode)) return null;
+  const r = s.getRangeAt(0);
+  return [textOffset(root, r.startContainer, r.startOffset), textOffset(root, r.endContainer, r.endOffset)];
+}
+function pointAt(root, pos) {
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n; (n = w.nextNode());) { if (pos <= n.data.length) return [n, pos]; pos -= n.data.length; }
+  return [root, Math.max(0, root.childNodes.length - 1)];
+}
+function setSel(root, a, b = a) {
+  const r = document.createRange();
+  r.setStart(...pointAt(root, a)); r.setEnd(...pointAt(root, b));
+  const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+}
+const WORD = /[\p{L}\p{N}_-]/u;
+function wordAt(text, pos) {
+  if (!WORD.test(text[pos - 1] || '') || !WORD.test(text[pos] || '')) return null;
+  let a = pos, b = pos;
+  while (a > 0 && WORD.test(text[a - 1])) a--;
+  while (b < text.length && WORD.test(text[b])) b++;
+  return [a, b];
+}
+
+function RichEditor({ item, z, ink, at, onText, onDone, onMenu, onFormat, onUndo }) {
+  const el = useRef(null), last = useRef(null), sel = useRef([0, 0]), pending = useRef(null), composing = useRef(false);
+  const itemRef = useRef(item); itemRef.current = item;
+  const sig = it => JSON.stringify([it.text, it.runs, it.font, it.size, it.bold, it.italic, it.underline, z]);
+
+  const edit = (a, b, str) => {
+    const it = D.clone(itemRef.current);
+    const style = pending.current && pending.current.at === a && a === b ? pending.current.style : null;
+    D.spliceText(it, a, b, str, style);
+    pending.current = null;
+    const pos = a + str.length;
+    sel.current = [pos, pos];
+    el.current.innerHTML = editorHtml(it, z); last.current = sig(it);
+    setSel(el.current, pos);
+    onText(it);
+  };
+  const toggle = key => {
+    const now = getSel(el.current); if (now) sel.current = now;   // selectionchange may not have arrived yet
+    const it = itemRef.current; let [a, b] = sel.current;
+    if (a === b) {
+      const w = wordAt(it.text, a);
+      if (!w) {                                   // between words: the next typed text gets the style
+        const cur = pending.current?.at === a ? pending.current.style : {};
+        const st = { ...D.rangeStyle(it, a, a), ...cur };
+        pending.current = { at: a, style: { ...cur, [key]: !st[key] } };
+        return;
+      }
+      [a, b] = w;
+    }
+    onFormat([a, b], { [key]: !D.rangeStyle(it, a, b)[key] });
+  };
+
+  // redraw when the element changed from outside (format menu, undo, automatic size)
+  useLayoutEffect(() => {
+    const k = sig(item);
+    if (k === last.current || composing.current) return;
+    const before = el.current.textContent.length, L = item.text.length;
+    el.current.innerHTML = editorHtml(item, z);
+    last.current = k;
+    // a caret at the end stays at the end (keys typed before the editor was ready are appended from outside)
+    if (sel.current[0] === before && sel.current[1] === before) sel.current = [L, L];
+    if (document.activeElement === el.current) setSel(el.current, Math.min(sel.current[0], L), Math.min(sel.current[1], L));
+  });
+  useEffect(() => {
+    const root = el.current;
+    if (last.current !== sig(itemRef.current)) { root.innerHTML = editorHtml(itemRef.current, z); last.current = sig(itemRef.current); }
+    root.focus();
+    let pos = itemRef.current.text.length;             // the newest text: keys may have arrived before this ran
+    if (at) {                                     // caret where the text was clicked
+      const c = document.caretPositionFromPoint?.(at[0], at[1]);
+      const r = c ? null : document.caretRangeFromPoint?.(at[0], at[1]);
+      const [node, off] = c ? [c.offsetNode, c.offset] : r ? [r.startContainer, r.startOffset] : [null, 0];
+      if (node && root.contains(node)) pos = textOffset(root, node, off);
+    }
+    sel.current = [pos, pos]; setSel(root, pos);
+    const onSelChange = () => {
+      const s = getSel(root);
+      if (!s) return;
+      sel.current = s;
+      if (pending.current && pending.current.at !== s[0]) pending.current = null;
+    };
+    document.addEventListener('selectionchange', onSelChange);
+    activeEditor = { id: item.id, insert: str => { root.focus(); edit(...sel.current, str); },
+                     focus: () => { root.focus(); setSel(root, ...sel.current); } };
+    return () => { document.removeEventListener('selectionchange', onSelChange); if (activeEditor?.id === item.id) activeEditor = null; };
+  }, []);
+
+  const onBeforeInput = e => {
+    if (e.inputType === 'insertCompositionText' || e.isComposing) return;   // dead keys / IME: synced at the end
+    e.preventDefault();
+    const t = e.inputType, root = el.current, len = itemRef.current.text.length;
+    let [a, b] = getSel(root) || sel.current;
+    const tr = e.getTargetRanges?.()[0];
+    if (tr) { a = textOffset(root, tr.startContainer, tr.startOffset); b = textOffset(root, tr.endContainer, tr.endOffset); }
+    if (t.startsWith('delete')) {
+      if (a === b) { if (t.includes('Backward')) a = Math.max(0, a - 1); else b = Math.min(len, b + 1); }
+      if (a !== b) edit(a, b, '');
+      return;
+    }
+    let str = null;
+    if (t === 'insertText' || t === 'insertReplacementText') str = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
+    else if (t === 'insertParagraph' || t === 'insertLineBreak') str = '\n';
+    else if (t === 'insertFromPaste' || t === 'insertFromDrop') str = (e.dataTransfer?.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+    else if (t === 'formatBold') return toggle('bold');
+    else if (t === 'formatItalic') return toggle('italic');
+    else if (t === 'formatUnderline') return toggle('underline');
+    if (str) edit(a, b, str);
+  };
+  const onCompositionEnd = () => {
+    composing.current = false;
+    const now = el.current.textContent, old = itemRef.current.text;
+    let p = 0; while (p < now.length && p < old.length && now[p] === old[p]) p++;
+    let q = 0; while (q < now.length - p && q < old.length - p && now[now.length - 1 - q] === old[old.length - 1 - q]) q++;
+    edit(p, old.length - q, now.slice(p, now.length - q));
+  };
+  const onKeyDown = e => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key === 'Enter') return;        // print: handled by the window
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); onDone(); return; }
+    const k = mod && !e.altKey ? { b: 'bold', i: 'italic', u: 'underline' }[e.key.toLowerCase()] : null;
+    if (k) { e.preventDefault(); toggle(k); return; }
+    if (mod && /^[zy]$/i.test(e.key)) { e.preventDefault(); onUndo(e.key.toLowerCase() === 'y' || e.shiftKey ? 1 : -1); }
+  };
+
+  const minSize = Math.min(...D.runsOf(item).map(r => r.size ?? item.size));
+  return html`<div ref=${el} class="inline" contenteditable="true" spellcheck="false"
+    style=${{ left: item.x * z + 'px', top: D.textTop(item) * z + 'px', minWidth: item.w * z + 'px',
+              width: item.align === 'left' ? 'auto' : item.w * z + 'px', textAlign: item.align, color: ink,
+              fontFamily: `"${item.font}"`, fontSize: minSize * D.PT * z + 'px', lineHeight: D.LINE }}
+    onPointerDown=${e => e.stopPropagation()}
+    onBeforeInput=${onBeforeInput} onCompositionStart=${() => { composing.current = true; }} onCompositionEnd=${onCompositionEnd}
+    onKeyDown=${onKeyDown}
+    onContextMenu=${e => { e.preventDefault(); const r = getSel(el.current) || sel.current; onMenu(e.clientX, e.clientY, r[0] === r[1] ? null : r); }}
+    onBlur=${e => { if (e.relatedTarget?.closest?.('.ctx')) return; onDone(); }}></div>`;
+}
+
 const HANDLES = ['tl', 't', 'tr', 'r', 'br', 'b', 'bl', 'l'];
 
-function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onSelect, onChange, onEdit, onDropFiles }) {
-  const stage = useRef(null), ta = useRef(null);
+function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onSelect, onChange, onEdit, onDropFiles, onMenu, onFormat, onUndo }) {
+  const stage = useRef(null), clickAt = useRef(null);
   const [box, setBox] = useState({ w: 800, h: 300 });
   const t = D.TAPES[tape], L = D.segLength(seg), W = t.width;
   useEffect(() => {
@@ -71,11 +232,10 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
   const svg = useMemo(() => D.segmentSvg(seg, tape, { bg: col.bg, ink: col.ink, hide: editing }), [seg, tape, col.bg, col.ink, editing, D.segLength(seg)]);
   const editItem = seg.items.find(i => i.id === editing);
 
-  useEffect(() => { if (editItem && ta.current && document.activeElement !== ta.current) { ta.current.focus(); const v = ta.current.value.length; ta.current.setSelectionRange(v, v); } }, [editing]);
-
   const toMm = ev => { const r = stage.current.querySelector('.paper').getBoundingClientRect(); return [(ev.clientX - r.left) / z, (ev.clientY - r.top) / z]; };
 
   const startDrag = (ev, it, handle) => {
+    if (ev.button === 2) { ev.stopPropagation(); return; }     // right button: context menu
     ev.preventDefault(); ev.stopPropagation();
     if (editing && editing !== it.id) onEdit(null);
     const wasSelected = sel === it.id;
@@ -92,17 +252,15 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
         resize(o, orig, handle, dx, dy);
       }, (handle ? 'resize' : 'move') + it.id);
     };
-    const up = () => {
+    const up = e => {
       window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
-      if (!moved && !handle && wasSelected && it.type === 'text') onEdit(it.id);
+      if (!moved && !handle && wasSelected && it.type === 'text') { clickAt.current = [e.clientX, e.clientY]; onEdit(it.id); }
     };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
 
-  const lh = editItem ? editItem.size * D.PT * D.LINE : 0;
-  const nLines = editItem ? D.lines(editItem.text).length : 0;
   return html`
-    <div class="stage" ref=${stage} onPointerDown=${() => { onEdit(null); onSelect(null); }}
+    <div class="stage" ref=${stage} onPointerDown=${() => { clickAt.current = null; onEdit(null); onSelect(null); }}
          onDragOver=${e => e.preventDefault()} onDrop=${e => { e.preventDefault(); onDropFiles(e.dataTransfer.files); }}>
       <div class=${'paper' + (col.clear ? ' clear' : '')} style=${{ width: L * z + 'px', height: W * z + 'px' }}>
         ${exactPng ? html`<img class="art exact" src=${exactPng}/>` : html`<${Svg} cls="art" svg=${svg}/>`}
@@ -111,7 +269,8 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
           ${seg.items.map(it => html`
             <rect key=${it.id} class=${'hit ' + it.type + (it.id === sel ? ' sel' : '')} x=${it.x} y=${it.y} width=${it.w} height=${it.h}
               onPointerDown=${e => startDrag(e, it, null)}
-              onDblClick=${e => { e.stopPropagation(); if (it.type === 'text') onEdit(it.id); }}/>`)}
+              onDblClick=${e => { e.stopPropagation(); if (it.type === 'text') { clickAt.current = [e.clientX, e.clientY]; onEdit(it.id); } }}
+              onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); if (editing && editing !== it.id) onEdit(null); onSelect(it.id); onMenu(it.id, e.clientX, e.clientY, null); }}/>`)}
           ${seg.items.filter(i => i.id === sel && i.id !== editing).map(it => handlesFor(it).map(h => {
             const [hx, hy] = handlePos(it, h), s = 9 / z;
             return html`<rect key=${h} class=${'handle h-' + h} x=${hx - s / 2} y=${hy - s / 2} width=${s} height=${s}
@@ -122,17 +281,11 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
           <div key=${'f' + it.id} class=${'badge ' + f.level} title=${f.messages.join('\n')}
                style=${{ left: (it.x + it.w) * z - 9 + 'px', top: it.y * z - 9 + 'px' }}>
             <${Icon} name=${f.level === 'ok' ? 'check' : f.level === 'warn' ? 'warn' : 'x'}/></div>`; })}
-        ${editItem && html`
-          <textarea ref=${ta} key=${'ta' + editing} class="inline" spellcheck="false" defaultValue=${editItem.text}
-            style=${{ left: editItem.x * z + 'px', top: (editItem.y + editItem.h / 2 - nLines * lh / 2) * z + 'px',
-                      width: (Math.max(editItem.w, 3) + 3) * z + 'px', height: nLines * lh * z + 4 + 'px',
-                      fontFamily: `"${editItem.font}"`, fontSize: editItem.size * D.PT * z + 'px', lineHeight: lh * z + 'px',
-                      fontWeight: editItem.bold ? 700 : 400, fontStyle: editItem.italic ? 'italic' : 'normal',
-                      textDecoration: editItem.underline ? 'underline' : 'none', textAlign: editItem.align, color: col.ink }}
-            onPointerDown=${e => e.stopPropagation()}
-            onInput=${e => { const v = e.target.value; onChange(s => { const o = s.items.find(i => i.id === editing); if (o) o.text = v; }, 'text' + editing); }}
-            onKeyDown=${e => { if (e.key === 'Escape') { e.preventDefault(); onEdit(null); } e.stopPropagation(); }}
-            onBlur=${() => onEdit(null)}/>`}
+        ${editItem && html`<${RichEditor} key=${'ed' + editing} item=${editItem} z=${z} ink=${col.ink} at=${clickAt.current}
+            onText=${it => onChange(s => { const o = s.items.find(i => i.id === it.id); if (o) { o.text = it.text; if (it.runs) o.runs = it.runs; else delete o.runs; } }, 'text' + it.id)}
+            onDone=${() => { clickAt.current = null; onEdit(null); }}
+            onMenu=${(x, y, range) => onMenu(editItem.id, x, y, range)}
+            onFormat=${(range, patch) => onFormat(editItem.id, range, patch)} onUndo=${onUndo}/>`}
       </div>
       <div class="ruler-note">${D.TAPES[tape].name} mm tape · ${L.toFixed(0)} mm lang</div>
     </div>`;
@@ -161,6 +314,7 @@ function resize(o, orig, h, dx, dy) {
   if (o.type === 'text') {
     const k = Math.max(0.15, corner ? hh / orig.h : w / orig.w);
     o.size = Math.max(3, Math.round(orig.size * k * 2) / 2); o.autoSize = false;
+    if (orig.runs) { o.runs = D.clone(orig.runs); D.scaleSizes(o, k); }
     o.h = orig.h * k; o.y = h.includes('t') ? orig.y + orig.h - o.h : orig.y;
     if (h.includes('l')) o.x = orig.x + orig.w - orig.w * k;
   } else if (o.type === 'qr' || o.type === 'symbol') {
@@ -181,7 +335,10 @@ function resize(o, orig, h, dx, dy) {
 
 // ---------------------------------------------------------------- inspector (selected element / label)
 
-function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, onReplaceImage, onSegLength, findings }) {
+const H_ALIGN = [['left', 'Venstrejustert'], ['center', 'Midtstilt'], ['right', 'Høyrejustert']];
+const V_ALIGN = [['top', 'Øverst'], ['middle', 'Midt på'], ['bottom', 'Nederst']];
+
+function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, onReplaceImage, onSegLength, onValign, findings }) {
   if (!item) return html`
     <div class="inspector">
       <label class="field">Lengde
@@ -198,20 +355,27 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
   let body;
   if (item.type === 'text') body = html`
     <input class="grow" list="fontlist" value=${item.font} title="Font"
-           onChange=${e => set(o => { o.font = e.target.value || 'Liberation Sans'; })}/>
+           onChange=${e => set(o => { D.styleRange(o, null, null, { font: e.target.value || 'Liberation Sans' }); })}/>
     <datalist id="fontlist">${fonts.map(f => html`<option value=${f}/>`)}</datalist>
     <span class="size">
-      <button class=${'chip' + (item.autoSize ? ' on' : '')} title="Fyll tapen" onClick=${() => set(o => { o.autoSize = !o.autoSize; })}>Auto</button>
+      <button class=${'chip' + (item.autoSize ? ' on' : '')} title="Fyll tapen" onClick=${() => set(o => {
+        o.autoSize = !o.autoSize;
+        if (o.autoSize && o.runs) { o.runs.forEach(r => delete r.size); D.normRuns(o); } })}>Auto</button>
       <input type="number" min="3" max="200" step="0.5" value=${item.size} title="Skriftstørrelse (pt)"
-             onInput=${e => set(o => { o.size = Number(e.target.value) || o.size; o.autoSize = false; }, 'size' + item.id)}/> pt
+             onInput=${e => set(o => { D.styleRange(o, null, null, { size: Number(e.target.value) || o.size }); }, 'size' + item.id)}/> pt
     </span>
     <span class="seg">
       ${[['bold', 'F', 'Fet'], ['italic', 'K', 'Kursiv'], ['underline', 'U', 'Understreket']].map(([k, l, tip]) => html`
-        <button class=${'tog ' + k + (item[k] ? ' on' : '')} title=${tip} onClick=${() => set(o => { o[k] = !o[k]; })}>${l}</button>`)}
+        <button class=${'tog ' + k + (D.rangeStyle(item)[k] ? ' on' : '')} title=${tip}
+                onClick=${() => set(o => { D.styleRange(o, null, null, { [k]: !D.rangeStyle(o)[k] }); })}>${l}</button>`)}
     </span>
     <span class="seg">
-      ${[['left', '⇤', 'Venstre'], ['center', '↔', 'Midtstilt'], ['right', '⇥', 'Høyre']].map(([k, l, tip]) => html`
-        <button class=${'tog' + (item.align === k ? ' on' : '')} title=${tip} onClick=${() => set(o => { o.align = k; })}>${l}</button>`)}
+      ${H_ALIGN.map(([k, tip]) => html`
+        <button class=${'tog' + (item.align === k ? ' on' : '')} title=${tip} onClick=${() => set(o => { o.align = k; })}><${Icon} name=${'al-' + k}/></button>`)}
+    </span>
+    <span class="seg">
+      ${V_ALIGN.map(([k, tip]) => html`
+        <button class=${'tog' + ((item.valign || 'middle') === k ? ' on' : '')} title=${tip} onClick=${() => onValign(k)}><${Icon} name=${'v-' + k}/></button>`)}
     </span>`;
   else if (item.type === 'qr' || item.type === 'barcode') body = html`
     <input class="grow mono" value=${item.data} placeholder=${item.type === 'qr' ? 'Lenke eller tekst' : 'Data (Code 128)'}
@@ -237,6 +401,63 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
       ${body}
       <button class="btn icon-only danger" title="Fjern (Delete)" onClick=${onDelete}><${Icon} name="trash"/></button>
       ${msgs.length > 0 && html`<div class=${'msgs ' + findings[item.id].level}>${msgs.map(m => html`<div>${m}</div>`)}</div>`}
+    </div>`;
+}
+
+// ---------------------------------------------------------------- right-click menu (like PowerPoint: mini toolbar + list)
+
+function ContextMenu({ ctx, item, fonts, onFormat, onSet, onValign, onDuplicate, onDelete, onClose }) {
+  const ref = useRef(null);
+  const [pos, setPos] = useState({ left: ctx.x, top: ctx.y });
+  useLayoutEffect(() => {                        // keep it inside the window
+    const r = ref.current.getBoundingClientRect();
+    setPos({ left: Math.max(8, Math.min(ctx.x, innerWidth - r.width - 8)), top: Math.max(8, Math.min(ctx.y, innerHeight - r.height - 8)) });
+  }, [ctx.x, ctx.y]);
+  useEffect(() => { fonts.forEach(f => D.ensureFont(f)); }, []);
+  const isText = item.type === 'text';
+  const range = ctx.range;
+  const st = isText ? D.rangeStyle(item, range?.[0] ?? null, range?.[1] ?? null) : {};
+  const keep = e => e.preventDefault();          // buttons must not take the focus from the text being edited
+  const size = st.size ?? item.size;
+  const step = d => onFormat({ size: Math.max(3, Math.min(200, Math.round((size + d) * 2) / 2)) });
+  return html`
+    <div class="ctx menu" ref=${ref} style=${{ position: 'fixed', ...Object.fromEntries(Object.entries(pos).map(([k, v]) => [k, v + 'px'])) }}
+         onKeyDown=${e => { if (e.key === 'Escape') { e.preventDefault(); onClose(true); } }}>
+      ${isText && html`
+        <div class="ctx-head">${range ? `Markert tekst (${range[1] - range[0]} tegn)` : 'Hele teksten'}</div>
+        <div class="ctx-row">
+          <select class="ctx-font" value=${st.font ?? ''} title="Font" style=${{ fontFamily: st.font ? `"${st.font}"` : 'inherit' }}
+                  onChange=${e => onFormat({ font: e.target.value })}>
+            ${st.font == null && html`<option value="">(flere fonter)</option>`}
+            ${fonts.map(f => html`<option value=${f} style=${{ fontFamily: `"${f}"` }}>${f}</option>`)}
+          </select>
+          <span class="ctx-size">
+            <button onPointerDown=${keep} title="Mindre" onClick=${() => step(-1)}>−</button>
+            <input type="number" min="3" max="200" step="0.5" value=${st.size ?? ''} placeholder="–" title="Størrelse (pt)"
+                   onChange=${e => { const v = Number(e.target.value); if (v >= 3) onFormat({ size: v }); }}/>
+            <button onPointerDown=${keep} title="Større" onClick=${() => step(1)}>+</button>
+          </span>
+        </div>
+        <div class="ctx-row">
+          <span class="seg">
+            ${[['bold', 'F', 'Fet (Ctrl+B)'], ['italic', 'K', 'Kursiv (Ctrl+I)'], ['underline', 'U', 'Understreket (Ctrl+U)']].map(([k, l, tip]) => html`
+              <button class=${'tog ' + k + (st[k] ? ' on' : '')} title=${tip} onPointerDown=${keep} onClick=${() => onFormat({ [k]: !st[k] })}>${l}</button>`)}
+          </span>
+          <span class="seg">
+            ${H_ALIGN.map(([k, tip]) => html`
+              <button class=${'tog' + (item.align === k ? ' on' : '')} title=${tip} onPointerDown=${keep} onClick=${() => onSet({ align: k })}><${Icon} name=${'al-' + k}/></button>`)}
+          </span>
+        </div>`}
+      <div class="ctx-row">
+        <span class="ctx-label">${isText ? 'Loddrett' : 'Plassering'}</span>
+        <span class="seg">
+          ${V_ALIGN.map(([k, tip]) => html`
+            <button class=${'tog' + (isText && (item.valign || 'middle') === k ? ' on' : '')} title=${tip} onPointerDown=${keep} onClick=${() => onValign(k)}><${Icon} name=${'v-' + k}/></button>`)}
+        </span>
+      </div>
+      <div class="ctx-sep"></div>
+      <button onPointerDown=${keep} onClick=${() => { onClose(); onDuplicate(); }}>Dupliser <small>Ctrl+D</small></button>
+      <button class="danger" onPointerDown=${keep} onClick=${() => { onClose(); onDelete(); }}>Fjern <small>Delete</small></button>
     </div>`;
 }
 
@@ -334,6 +555,7 @@ function App() {
   const [exact, setExact] = useState(false);
   const [exactPng, setExactPng] = useState(null);
   const [menu, setMenu] = useState(null);
+  const [ctx, setCtx] = useState(null);           // right-click menu: {id, x, y, range}
   const [symbolFor, setSymbolFor] = useState(null);     // 'new' | item id
   const [, bump] = useState(0);
   const undo = useRef({ stack: [], i: -1, key: null, at: 0 });
@@ -459,6 +681,14 @@ function App() {
   }, [checks, cur]);
   const allFindings = checks.flatMap((c, i) => c.filter(f => f.level !== 'ok').map(f => ({ ...f, seg: i })));
 
+  // ---- right-click menu: closes on a click elsewhere
+  useEffect(() => {
+    if (!ctx) return;
+    const down = e => { if (!e.target.closest?.('.ctx')) setCtx(null); };
+    window.addEventListener('pointerdown', down, true);
+    return () => window.removeEventListener('pointerdown', down, true);
+  }, [!!ctx]);
+
   // ---- keyboard: the listeners are registered once and call the newest handlers (set while rendering), so
   // keys pressed right after a click (before effects run) see the current state
   const keyRef = useRef(null), pasteRef = useRef(null);
@@ -469,7 +699,7 @@ function App() {
   }, []);
   {
     const onKey = e => {
-      const inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+      const inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key === 'Enter') { e.preventDefault(); doPrint(); return; }
       if (inField) return;
@@ -483,25 +713,19 @@ function App() {
       if (mod && e.key === 'd' && item) { e.preventDefault(); duplicateItem(item); return; }
       if (!item) return;
       if ((e.key === 'Delete' || e.key === 'Backspace') && item.id === sel) { e.preventDefault(); removeItem(item.id); return; }
-      if (e.key === 'Escape') { setSel(null); return; }
+      if (e.key === 'Escape') { if (ctx) setCtx(null); else setSel(null); return; }
       const mv = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
       if (mv && item.id === sel) { e.preventDefault(); const s = e.shiftKey ? 2 : 0.25; change(sg => { const o = sg.items.find(i => i.id === sel); o.x += mv[0] * s; o.y += mv[1] * s; }, 'nudge' + sel); return; }
       if (item.type === 'text' && (e.key === 'Enter' || e.key === 'F2')) { e.preventDefault(); setEditing(item.id); return; }
       if (item.type === 'text' && e.key.length === 1 && !mod && !e.altKey) {
         e.preventDefault();
-        const t = document.querySelector('textarea.inline');
-        if (t && item.id === editing) {          // already editing: the character belongs in the text field
-          t.focus();
-          t.setRangeText(e.key, t.selectionStart, t.selectionEnd, 'end');
-          t.dispatchEvent(new Event('input', { bubbles: true }));
-          return;
-        }
-        change(sg => { const o = sg.items.find(i => i.id === item.id); if (o) o.text += e.key; }, 'text' + item.id);
+        if (activeEditor && activeEditor.id === item.id) { activeEditor.insert(e.key); return; }   // already editing
+        change(sg => { const o = sg.items.find(i => i.id === item.id); if (o) D.spliceText(o, o.text.length, o.text.length, e.key); }, 'text' + item.id);
         setSel(item.id); setEditing(item.id);
       }
     };
     const onPaste = e => {
-      if (/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+      if (/INPUT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
       const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
       if (files.length) { e.preventDefault(); addImages(files); }
     };
@@ -544,6 +768,20 @@ function App() {
       } else addItem('image', { orig, ratio: img.width / img.height });
     }
   }
+  const formatText = (id, range, patch, key = null) => change(s => {
+    const o = s.items.find(i => i.id === id);
+    if (o && o.type === 'text') D.styleRange(o, range?.[0] ?? null, range?.[1] ?? null, patch);
+  }, key);
+  const setItem = (id, patch) => change(s => { const o = s.items.find(i => i.id === id); if (o) Object.assign(o, patch); });
+  // text: alignment inside its box (and the box moves when it is smaller than the tape); others: placed on the tape
+  const valign = (id, where) => change(s => {
+    const o = s.items.find(i => i.id === id); if (!o) return;
+    if (o.type === 'text') o.valign = where;
+    D.placeV(o, doc.tape, where);
+  });
+  const openCtx = (id, x, y, range) => setCtx({ id, x, y, range });
+  const closeCtx = (refocus = false) => { setCtx(null); if (refocus) activeEditor?.focus(); };
+
   function removeItem(id) { change(s => { s.items = s.items.filter(i => i.id !== id); }); setSel(null); setEditing(null); }
   function duplicateItem(it) {
     const c = D.clone(it); c.id = D.uid();
@@ -701,12 +939,13 @@ function App() {
 
           <${Canvas} seg=${seg} tape=${doc.tape} sel=${sel} editing=${editing} colours=${col} findings=${findings}
             exactPng=${exact ? exactPng : null} onSelect=${setSel} onChange=${change} onEdit=${setEditing}
+            onMenu=${openCtx} onFormat=${(id, range, patch) => formatText(id, range, patch)} onUndo=${step}
             onDropFiles=${files => { const f = [...files]; addImages(f.filter(x => x.type.startsWith('image/'))); importLbx(f.filter(x => x.name.endsWith('.lbx'))); }}/>
 
           <${Inspector} item=${item} seg=${seg} fonts=${fonts} onChange=${change} findings=${findings}
             onDelete=${() => removeItem(sel)} onArrange=${() => change(s => D.arrange(s, doc.tape))}
             onSymbol=${() => setSymbolFor(sel)} onReplaceImage=${() => { replaceFor.current = sel; fileInput.current.click(); }}
-            onSegLength=${v => change(s => { s.length = v; })}/>
+            onSegLength=${v => change(s => { s.length = v; })} onValign=${k => valign(sel, k)}/>
 
           <footer class="bottom">
             <div class=${'checksum ' + (allFindings.some(f => f.level === 'error') ? 'error' : allFindings.length ? 'warn' : 'ok')}
@@ -734,6 +973,11 @@ function App() {
         else change(s => { const o = s.items.find(i => i.id === symbolFor); if (o) o.char = ch; });
         setSymbolFor(null);
       }}/>`}
+      ${ctx && seg.items.some(i => i.id === ctx.id) && html`<${ContextMenu} key=${ctx.id + ctx.x + ',' + ctx.y} ctx=${ctx}
+        item=${seg.items.find(i => i.id === ctx.id)} fonts=${fonts} onClose=${closeCtx}
+        onFormat=${patch => formatText(ctx.id, ctx.range, patch, 'fmt' + ctx.id + Object.keys(patch).join())}
+        onSet=${patch => setItem(ctx.id, patch)} onValign=${k => valign(ctx.id, k)}
+        onDuplicate=${() => duplicateItem(seg.items.find(i => i.id === ctx.id))} onDelete=${() => removeItem(ctx.id)}/>`}
       <${Toasts} toasts=${toasts}/>
     </div>`;
 }
