@@ -49,6 +49,7 @@ function Icon({ name }) {
     copy: 'M9 9h11v11H9zM5 15H4V4h11v1', 'al-left': 'M4 6h16M4 10h10M4 14h16M4 18h10', 'al-center': 'M4 6h16M7 10h10M4 14h16M7 18h10',
     'al-right': 'M4 6h16M10 10h10M4 14h16M10 18h10', 'v-top': 'M4 4h16M8 8h8v7H8z', 'v-middle': 'M3 12h4M17 12h4M8 7h8v10H8z',
     'v-bottom': 'M4 20h16M8 9h8v7H8z', left: 'M15 18l-6-6 6-6', right: 'M9 18l6-6-6-6', bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
+    restart: 'M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8M3 3v5h5',
   }[name] || '';
   return html`<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d=${P}/></svg>`;
 }
@@ -344,12 +345,12 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
     <div class="inspector">
       <label class="field">Lengde
         <span class="seg-len">
-          <button class=${'chip' + (seg.length ? '' : ' on')} onClick=${() => onSegLength(null)}>Auto</button>
-          <input type="number" min="5" max="1000" step="1" placeholder="mm" value=${seg.length ? Math.round(seg.length) : ''}
+          <button class=${'chip' + (seg.length ? '' : ' on')} title="Så lang som innholdet" onClick=${() => onSegLength(null)}>Auto</button>
+          <input type="number" min="5" max="1000" step="1" placeholder="auto" title="Fast lengde i mm (tomt = så lang som innholdet)" value=${seg.length ? Math.round(seg.length) : ''}
                  onChange=${e => onSegLength(e.target.value ? Number(e.target.value) : null)}/> mm
         </span></label>
-      <button class="btn ghost" onClick=${onArrange}>Ordne pent</button>
-      <span class="hint">Klikk et element for å endre det. Klikk en valgt tekst for å skrive, dra for å flytte.</span>
+      <button class="btn ghost" onClick=${onArrange} title="Still opp elementene etter hverandre, midt på tapen">Ordne automatisk</button>
+      <span class="hint">Klikk et element for å velge det, og klikk igjen for å skrive. Dra for å flytte, høyreklikk for flere valg.</span>
     </div>`;
   const set = (fn, key) => onChange(s => { const o = s.items.find(i => i.id === item.id); if (o) fn(o); }, key);
   const msgs = findings?.[item.id]?.messages || [];
@@ -359,7 +360,7 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
            onChange=${e => set(o => { D.styleRange(o, null, null, { font: e.target.value || 'Liberation Sans' }); })}/>
     <datalist id="fontlist">${fonts.map(f => html`<option value=${f}/>`)}</datalist>
     <span class="size">
-      <button class=${'chip' + (item.autoSize ? ' on' : '')} title="Fyll tapen" onClick=${() => set(o => {
+      <button class=${'chip' + (item.autoSize ? ' on' : '')} title="Tilpass størrelsen så teksten fyller tapen" onClick=${() => set(o => {
         o.autoSize = !o.autoSize;
         if (o.autoSize && o.runs) { o.runs.forEach(r => delete r.size); D.normRuns(o); } })}>Auto</button>
       <input type="number" min="3" max="200" step="0.5" value=${item.size} title="Skriftstørrelse (pt)"
@@ -384,9 +385,9 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
     ${item.type === 'barcode' && html`<label class="check"><input type="checkbox" checked=${item.showText}
          onChange=${e => set(o => { o.showText = e.target.checked; })}/> Vis tekst</label>`}`;
   else if (item.type === 'image') body = html`
-    <label class="field">Terskel <input type="range" min="10" max="245" value=${item.threshold}
-           onInput=${e => set(o => { o.threshold = Number(e.target.value); }, 'thr' + item.id)}/></label>
-    <label class="check"><input type="checkbox" checked=${item.dither} onChange=${e => set(o => { o.dither = e.target.checked; })}/> Raster (foto)</label>
+    <label class="field" title="Hvor mørkt noe må være for å bli svart">Lysere <input type="range" min="10" max="245" value=${item.threshold}
+           onInput=${e => set(o => { o.threshold = Number(e.target.value); }, 'thr' + item.id)}/> Mørkere</label>
+    <label class="check"><input type="checkbox" checked=${item.dither} onChange=${e => set(o => { o.dither = e.target.checked; })}/> Rastrer (for foto)</label>
     <button class="btn ghost" onClick=${onReplaceImage}>Bytt bilde …</button>`;
   else if (item.type === 'symbol') body = html`
     <span class="big-symbol">${item.char}</span><button class="btn ghost" onClick=${onSymbol}>Bytt …</button>`;
@@ -394,14 +395,14 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
     <${IconPreview} nodes=${item.nodes} stroke=${item.stroke} weight=${item.weight} size=${30}/>
     <span class="mono muted">${item.ref}</span>
     <button class="btn ghost" onClick=${onSymbol}>Bytt …</button>
-    ${item.stroke && html`<span class="seg">${[[1.5, 'Tynn'], [2, 'Normal'], [2.75, 'Tykk']].map(([w, l]) => html`
+    ${item.stroke && html`<span class="field">Strek</span><span class="seg">${[[1.5, 'Tynn'], [2, 'Normal'], [2.75, 'Tykk']].map(([w, l]) => html`
       <button class=${'tog' + (item.weight === w ? ' on' : '')} onClick=${() => set(o => { o.weight = w; })}>${l}</button>`)}</span>`}`;
   else if (item.type === 'frame') body = html`
     <label class="field">Strek <input type="number" min="0.1" max="3" step="0.1" value=${item.stroke}
            onInput=${e => set(o => { o.stroke = Number(e.target.value) || 0.4; }, 'stroke' + item.id)}/> mm</label>
-    <label class="field">Hjørner <input type="number" min="0" max="10" step="0.5" value=${item.radius}
+    <label class="field">Runde hjørner <input type="number" min="0" max="10" step="0.5" value=${item.radius}
            onInput=${e => set(o => { o.radius = Number(e.target.value) || 0; }, 'rad' + item.id)}/> mm</label>
-    <label class="check"><input type="checkbox" checked=${item.autoFit} onChange=${e => set(o => { o.autoFit = e.target.checked; })}/> Rundt alt</label>`;
+    <label class="check"><input type="checkbox" checked=${item.autoFit} onChange=${e => set(o => { o.autoFit = e.target.checked; })}/> Rundt hele etiketten</label>`;
   return html`
     <div class="inspector">
       <span class="kind">${TYPE_NAMES[item.type]}</span>
@@ -470,21 +471,22 @@ function ContextMenu({ ctx, item, fonts, onFormat, onSet, onValign, onDuplicate,
 
 // ---------------------------------------------------------------- row of labels
 
-function Row({ doc, cur, colours: col, onSelect, onCut, onAdd, onMenu }) {
+function Row({ doc, cur, colours: col, onSelect, onCut, onAdd, onMenu, onRestart }) {
   return html`
     <div class="row">
       <div class="row-scroll">
         ${doc.segments.map((s, i) => html`
           ${i > 0 && html`<button class=${'cut' + (doc.cuts[i - 1] ? ' on' : '')} key=${'c' + i}
-               title=${doc.cuts[i - 1] ? 'Klippes her – klikk for å la dem henge sammen' : 'Henger sammen – klikk for å klippe her'}
+               title=${doc.cuts[i - 1] ? 'Klippes her. Klikk for å la etikettene henge sammen.' : 'Henger sammen. Klikk for å klippe her.'}
                onClick=${() => onCut(i - 1)}><${Icon} name=${doc.cuts[i - 1] ? 'scissors' : 'link'}/></button>`}
           <button class=${'thumb' + (i === cur ? ' cur' : '')} key=${'s' + i} title=${`Etikett ${i + 1} – høyreklikk for flere valg`}
                   onClick=${() => onSelect(i)} onContextMenu=${e => { e.preventDefault(); onMenu(i, e.clientX, e.clientY); }}>
             <${Svg} cls="thumb-svg" svg=${D.segmentSvg(s, doc.tape, { bg: col.bg, ink: col.ink })}
                     style=${{ width: (D.segLength(s) / D.TAPES[doc.tape].width) * 40 + 'px' }}/>
           </button>`)}
-        <button class="add-seg" onClick=${onAdd} title="Ny etikett i rekken"><${Icon} name="plus"/> Etikett</button>
+        <button class="add-seg" onClick=${onAdd} title="Legg til en etikett til i rekken"><${Icon} name="plus"/> Legg til etikett</button>
       </div>
+      <button class="btn ghost restart" onClick=${onRestart} title="Fjern alt og begynn med en tom etikett (kan angres med Ctrl+Z)"><${Icon} name="restart"/> Start på nytt</button>
     </div>`;
 }
 
@@ -496,7 +498,7 @@ function Library({ tab, setTab, history, templates, search, setSearch, tape, col
   return html`
     <aside class="library">
       <div class="tabs">
-        <button class=${tab === 'history' ? 'on' : ''} onClick=${() => setTab('history')}>Tidligere</button>
+        <button class=${tab === 'history' ? 'on' : ''} onClick=${() => setTab('history')}>Historikk</button>
         <button class=${tab === 'templates' ? 'on' : ''} onClick=${() => setTab('templates')}>Maler</button>
       </div>
       <label class="search"><${Icon} name="search"/><input placeholder="Søk …" value=${search} onInput=${e => setSearch(e.target.value)}/></label>
@@ -840,6 +842,12 @@ function App() {
     }
     setSel(null); setEditing(null);
   }
+  function restart() {
+    setMenu(null); setCtx(null);
+    if (doc.segments.length === 1 && D.isEmpty(doc.segments[0])) return;
+    newRow();
+    toast('Startet på nytt. Ctrl+Z henter tilbake det du hadde.');
+  }
   function newRow() {
     const d = D.newDoc(doc.tape); setDoc(d); goSeg(0); setSel(null);
     setEditing(d.segments[0].items[0].id);
@@ -914,7 +922,7 @@ function App() {
   }
 
   const tapeName = D.TAPES[doc.tape]?.name;
-  const stColour = status?.connected && status.tape_colour ? `${COLOUR_NO[status.tape_colour] || status.tape_colour} / ${COLOUR_NO[status.text_colour] || status.text_colour}` : '';
+  const stColour = status?.connected && status.tape_colour ? `${COLOUR_NO[status.tape_colour] || status.tape_colour} tape, ${COLOUR_NO[status.text_colour] || status.text_colour} skrift` : '';
   return html`
     <div class="app" onClick=${() => menu && setMenu(null)}>
       <header class="top">
@@ -938,9 +946,9 @@ function App() {
         <div class="menu-wrap">
           <button class="btn icon-only" onClick=${e => { e.stopPropagation(); setMenu(menu === 'main' ? null : 'main'); }}><${Icon} name="menu"/></button>
           ${menu === 'main' && html`<div class="menu right">
-            <button onClick=${() => { setMenu(null); newRow(); }}>Ny etikett</button>
-            <button onClick=${() => { setMenu(null); lbxInput.current.click(); }}>Importer .lbx (P-touch) …</button>
-            <button onClick=${exportPng}>Last ned PNG</button>
+            <button onClick=${restart}>Start på nytt</button>
+            <button onClick=${() => { setMenu(null); lbxInput.current.click(); }}>Åpne P-touch-fil (.lbx) …</button>
+            <button onClick=${exportPng}>Last ned som bilde (PNG)</button>
             <button onClick=${saveTemplate}>Lagre som mal …</button>
           </div>`}
         </div>
@@ -953,7 +961,7 @@ function App() {
           onDeleteTemplate=${async t => { if (confirm(`Slette malen «${t.title}»?`)) { await del('/api/templates/' + t.id); reloadLibrary(); } }}/>
 
         <main class="work">
-          <${Row} doc=${doc} cur=${cur} colours=${col} onSelect=${selectSeg} onAdd=${() => addSegment()} onMenu=${segMenu}
+          <${Row} doc=${doc} cur=${cur} colours=${col} onSelect=${selectSeg} onAdd=${() => addSegment()} onMenu=${segMenu} onRestart=${restart}
             onCut=${i => changeDoc(d => { d.cuts[i] = !d.cuts[i]; })}/>
           ${menu && typeof menu === 'object' && html`<div class="menu" style=${{ left: menu.x + 'px', top: menu.y + 'px', position: 'fixed' }}>
             <button onClick=${() => segAction('dup', menu.i)}>Dupliser</button>
@@ -981,17 +989,25 @@ function App() {
             onSegLength=${v => change(s => { s.length = v; })} onValign=${k => valign(sel, k)}/>
 
           <footer class="bottom">
-            <div class=${'checksum ' + (allFindings.some(f => f.level === 'error') ? 'error' : allFindings.length ? 'warn' : 'ok')}
-                 title=${allFindings.map(f => `Etikett ${f.seg + 1}: ${f.message}`).join('\n')}>
-              <${Icon} name=${allFindings.some(f => f.level === 'error') ? 'x' : allFindings.length ? 'warn' : 'check'}/>
-              ${allFindings.length ? `${allFindings.length} ${allFindings.length === 1 ? 'merknad' : 'merknader'} fra utskriftskontrollen` : 'Utskriftskontroll: ser bra ut'}
+            <div class="check-wrap">
+              <button class=${'checksum ' + (allFindings.some(f => f.level === 'error') ? 'error' : allFindings.length ? 'warn' : 'ok')}
+                   disabled=${!allFindings.length} onClick=${e => { e.stopPropagation(); setMenu(menu === 'checks' ? null : 'checks'); }}
+                   title="Utskriftskontrollen ser på utskriftsbildet: om kodene kan leses, om noe er utenfor tapen, om teksten er for liten">
+                <${Icon} name=${allFindings.some(f => f.level === 'error') ? 'x' : allFindings.length ? 'warn' : 'check'}/>
+                ${allFindings.length ? `${allFindings.length} ting å se på før utskrift` : 'Klar til utskrift'}
+              </button>
+              ${menu === 'checks' && allFindings.length > 0 && html`<div class="menu checks-list">
+                ${allFindings.map(f => html`<button class=${f.level} onClick=${() => { setMenu(null); goSeg(f.seg); setSel(f.id); setEditing(null); }}>
+                  <${Icon} name=${f.level === 'error' ? 'x' : 'warn'}/>
+                  <span>${doc.segments.length > 1 ? html`<b>Etikett ${f.seg + 1}: </b>` : ''}${f.message}</span></button>`)}
+              </div>`}
             </div>
             <div class="spacer"></div>
-            <label class="field">Kopier <input type="number" min="1" max="200" value=${copies} onInput=${e => setCopies(Math.max(1, Number(e.target.value) || 1))}/></label>
-            <label class="check" title="Ikke mat ut og klipp etter siste etikett (sparer tape ved neste utskrift)"><input type="checkbox" checked=${chain} onChange=${e => setChain(e.target.checked)}/> Kjede</label>
-            <label class="check" title="Speilvendt (for klar tape)"><input type="checkbox" checked=${mirror} onChange=${e => setMirror(e.target.checked)}/> Speil</label>
+            <label class="field" title="Hvor mange ganger hele rekken skrives ut">Antall <input type="number" min="1" max="200" value=${copies} onInput=${e => setCopies(Math.max(1, Number(e.target.value) || 1))}/></label>
+            <label class="check" title="Ikke mat ut og klipp etter siste etikett. Sparer tape når du skriver ut flere ganger på rad: den siste klippes ved neste utskrift."><input type="checkbox" checked=${chain} onChange=${e => setChain(e.target.checked)}/> Ikke klipp siste</label>
+            <label class="check" title="Speilvendt utskrift, for klar tape som skal leses fra baksiden"><input type="checkbox" checked=${mirror} onChange=${e => setMirror(e.target.checked)}/> Speilvend</label>
             <button class="btn primary" disabled=${printing || !!blocked} title=${blocked || 'Skriv ut (Ctrl+Enter)'} onClick=${() => doPrint()}>
-              <${Icon} name="print"/>${printing ? (printMsg || 'Skriver ut …') : pieces > 1 ? `Skriv ut ${pieces} biter` : 'Skriv ut'}
+              <${Icon} name="print"/>${printing ? (printMsg || 'Skriver ut …') : pieces > 1 ? `Skriv ut ${pieces} etiketter` : 'Skriv ut'}
             </button>
           </footer>
           ${mismatch && html`<div class="notice">Skriveren har ${D.TAPES[status.tape]?.name} mm tape, etiketten er ${tapeName} mm.

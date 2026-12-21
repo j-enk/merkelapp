@@ -57,9 +57,9 @@ class BrowserTest(unittest.TestCase):
             p.wait_for_selector(".checksum.ok")
             self.assertEqual(self.texts(p), [["Strøm\nkontor", "https://example.org"], ["Nettverk", "12345678"]])
             self.assertEqual(self.doc(p)["tape"], 24)
-            self.assertIn("2 biter", p.inner_text("button.primary"))
+            self.assertIn("2 etiketter", p.inner_text("button.primary"))
             p.click(".cut")                                             # keep both labels together
-            self.assertNotIn("biter", p.inner_text("button.primary"))
+            self.assertNotIn("etiketter", p.inner_text("button.primary"))
             p.click("button.primary")
             p.wait_for_selector(".toast.ok")
             job = srv.state["jobs"][0]
@@ -184,6 +184,21 @@ class BrowserTest(unittest.TestCase):
             self.assertEqual((it["ref"], it["stroke"]), ("lucide:wifi", True))
             p.click(".inspector >> text=Tykk")
             self.assertEqual([i for i in self.doc(p)["segments"][0]["items"] if i["type"] == "icon"][0]["weight"], 2.75)
+
+    def test_start_over_and_undo(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.keyboard.type("Første")
+            p.click(".add-seg")
+            p.keyboard.type("Andre")
+            p.click("text=Start på nytt")
+            self.assertEqual(self.texts(p), [[None]])                   # one empty text
+            p.keyboard.type("Ny")                                       # ready to type straight away
+            self.assertEqual(self.texts(p), [["Ny"]])
+            p.keyboard.press("Escape")
+            p.keyboard.press("Control+z")
+            p.keyboard.press("Control+z")
+            self.assertEqual(self.texts(p), [["Første"], ["Andre"]])
 
 
 if __name__ == "__main__":

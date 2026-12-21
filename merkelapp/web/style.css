@@ -156,7 +156,16 @@ input[type=number] { width: 70px; }
 .msgs.ok { background: var(--ok-soft); color: var(--ok); } .msgs.warn { background: var(--warn-soft); color: var(--warn); } .msgs.error { background: var(--err-soft); color: var(--err); }
 
 .bottom { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.checksum { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; font-weight: 500; }
+.checksum { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; font-weight: 500; border: 0; cursor: pointer; }
+.checksum:disabled { cursor: default; opacity: 1; }
+.check-wrap { position: relative; }
+.checks-list { bottom: 44px; left: 0; width: min(520px, 80vw); }
+.checks-list button { display: flex; gap: 8px; align-items: flex-start; }
+.checks-list button.warn .icon { color: var(--warn); } .checks-list button.error .icon { color: var(--err); }
+.checks-list .icon { flex: none; margin-top: 2px; }
+.row { display: flex; align-items: center; gap: 10px; }
+.row-scroll { flex: 1; min-width: 0; }
+.restart { flex: none; }
 .checksum.ok { background: var(--ok-soft); color: var(--ok); } .checksum.warn { background: var(--warn-soft); color: var(--warn); }
 .checksum.error { background: var(--err-soft); color: var(--err); }
 .notice { display: flex; align-items: center; gap: 12px; background: var(--err-soft); color: var(--err); padding: 10px 14px; border-radius: var(--radius); font-weight: 500; }

@@ -54,6 +54,10 @@ def decoder_available() -> bool:
         return False
 
 
+def _nb(v: float) -> str:
+    return f"{v:.1f}".replace(".", ",")
+
+
 def check_segment(svg: str, tape: int, items: list[dict], image: Optional[Image.Image] = None) -> list[dict]:
     info = tape_info(tape)
     img = image if image is not None else render_svg(svg, tape)
@@ -77,13 +81,13 @@ def check_segment(svg: str, tape: int, items: list[dict], image: Optional[Image.
             texts = _decode(crop)
             name = "QR-koden" if kind == "qr" else "Strekkoden"
             if data in texts:
-                add("ok", it, f"{name} kan leses ({dots:.1f} punkter per modul).")
+                add("ok", it, f"{name} kan leses ({_nb(dots)} punkter per modul).")
             elif texts:
                 add("error", it, f"{name} leses som «{texts[0]}», ikke «{data}».")
             elif decoder_available():
                 add("error", it, f"{name} kunne ikke leses i utskriftsbildet. Gjør den større eller kortere.")
             if dots < 2 - 1e-6:
-                add("warn", it, f"{name} har bare {dots:.1f} punkter per modul – vanskelig å skanne. "
+                add("warn", it, f"{name} har bare {_nb(dots)} punkter per modul – vanskelig å skanne. "
                                 "Bruk større tape, kortere data eller gjør koden større.")
             quiet = _px(2.0 if kind == "qr" else 2.5)        # ~ 2 mm free space at the sides
             around = [(box[0] - quiet, box[1], box[0] - 1, box[3]), (box[2] + 1, box[1], box[2] + quiet, box[3])]
@@ -92,13 +96,13 @@ def check_segment(svg: str, tape: int, items: list[dict], image: Optional[Image.
         elif kind == "text":
             size = float(it.get("size") or 0)
             if 0 < size < MIN_TEXT_PT:
-                add("warn", it, f"Teksten er veldig liten ({size:.1f} pt) og kan bli utydelig.")
+                add("warn", it, f"Teksten er veldig liten ({_nb(size)} pt) og kan bli utydelig.")
         elif kind == "image":
             crop = img.crop((round(_px(x)), round(_px(y)), round(_px(x + w)), round(_px(y + h)))).convert("L")
             hist = crop.histogram()
             black = sum(hist[:128]) / max(1, crop.width * crop.height)
             if black < 0.01:
-                add("warn", it, "Bildet blir nesten helt hvitt. Gjør det mørkere (terskel).")
+                add("warn", it, "Bildet blir nesten helt hvitt. Dra glidebryteren mot «Mørkere».")
             elif black > 0.9:
-                add("warn", it, "Bildet blir nesten helt svart. Gjør det lysere (terskel).")
+                add("warn", it, "Bildet blir nesten helt svart. Dra glidebryteren mot «Lysere».")
     return out
