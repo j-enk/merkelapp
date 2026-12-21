@@ -17,7 +17,7 @@ TAGS = {"path", "circle", "rect", "line", "ellipse", "polyline", "polygon"}
 
 # Norwegian search words -> English names/tags (the collections are tagged in English)
 NO = {
-    "strøm": "power flash lightning-bolt electric", "stikkontakt": "power-socket socket outlet", "kontakt": "power-socket plug",
+    "strøm": "power flash lightning-bolt electric", "lyn": "flash lightning-bolt bolt zap", "elektrisk": "flash electric", "stikkontakt": "power-socket socket outlet", "kontakt": "power-socket plug",
     "plugg": "plug", "lys": "lightbulb light lamp", "lyspære": "lightbulb", "lampe": "lamp lightbulb", "bryter": "switch toggle",
     "nett": "network web lan ethernet", "nettverk": "network lan ethernet", "kabel": "cable cord", "ruter": "router",
     "trådløs": "wifi wireless", "server": "server", "datamaskin": "computer desktop", "pc": "desktop-tower computer",

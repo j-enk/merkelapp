@@ -223,6 +223,30 @@ class BrowserTest(unittest.TestCase):
             p.keyboard.press("Control+v")
             p.wait_for_function("JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0].items.some(i => i.ref === 'mdi:home')")
 
+    def test_exact_row_and_preview_before_print(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.keyboard.type("A")
+            p.click(".add-seg")
+            p.keyboard.type("B")
+            p.click(".add-seg")
+            p.keyboard.type("C")
+            p.click(".cut >> nth=1")                                    # B and C hang together
+            p.click("text=Som utskrift")
+            p.wait_for_function("document.querySelectorAll('.row img.thumb-img').length === 3")
+            p.click("text=Som utskrift")
+            p.check("text=Forhåndsvis")
+            p.click("button.primary")
+            p.wait_for_selector(".modal.preview")
+            p.wait_for_function("document.querySelectorAll('.preview-strip img').length === 3")
+            self.assertEqual(p.locator(".preview-piece").count(), 2)
+            self.assertEqual(p.locator(".preview-cut").count(), 1)
+            self.assertEqual(srv.state["jobs"], [])                     # nothing printed yet
+            p.click(".modal.preview button.primary")
+            p.wait_for_selector(".toast.ok")
+            self.assertEqual(len(srv.state["jobs"][0]["images"]), 2)
+            self.assertFalse(p.is_visible(".modal.preview"))
+
 
 if __name__ == "__main__":
     unittest.main()

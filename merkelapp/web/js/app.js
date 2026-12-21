@@ -27,6 +27,19 @@ const LS = {
   set(k, v) { try { localStorage.setItem('merkelapp.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
 
+// the print image of a label (server render, black/white 180 dpi), cached per SVG
+const pngCache = new Map();
+function printPng(tape, svg) {
+  const key = tape + '|' + svg;
+  if (!pngCache.has(key)) {
+    const p = postJSON('/api/render', { tape, svg }).then(b => URL.createObjectURL(b));
+    p.catch(() => pngCache.delete(key));
+    pngCache.set(key, p);
+    if (pngCache.size > 300) pngCache.delete(pngCache.keys().next().value);
+  }
+  return pngCache.get(key);
+}
+
 const TYPE_NAMES = { text: 'Tekst', symbol: 'Symbol', icon: 'Ikon', qr: 'QR-kode', barcode: 'Strekkode', image: 'Bilde', frame: 'Ramme' };
 const fmtTime = t => new Date(t * 1000).toLocaleString('nb-NO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
@@ -470,9 +483,48 @@ function ContextMenu({ ctx, item, fonts, onFormat, onSet, onValign, onDuplicate,
     </div>`;
 }
 
+// ---------------------------------------------------------------- print preview: the pieces exactly as they come out
+
+function PrintPreview({ doc, urls, colours: col, copies, mirror, chain, findings, printing, onPrint, onClose }) {
+  const t = D.TAPES[doc.tape];
+  const pieces = [[0]];
+  for (let i = 1; i < doc.segments.length; i++) { if (doc.cuts[i - 1]) pieces.push([i]); else pieces[pieces.length - 1].push(i); }
+  const len = i => D.segLength(doc.segments[i]);
+  const total = doc.segments.reduce((a, _s, i) => a + len(i), 0);
+  const H = 76, k = H / t.width;                    // px per mm
+  const multiply = col.ink === '#111111';           // black ink: show the white of the print image as tape colour
+  const n = pieces.length * copies;
+  return html`
+    <div class="modal-bg" onPointerDown=${onClose}>
+      <div class="modal preview" onPointerDown=${e => e.stopPropagation()}
+           onKeyDown=${e => { if (e.key === 'Escape') onClose(); if (e.key === 'Enter') onPrint(); }}>
+        <div class="modal-head"><b>Forhåndsvisning</b><button class="btn icon-only" onClick=${onClose}><${Icon} name="x"/></button></div>
+        <p class="preview-info">
+          ${n} ${n === 1 ? 'etikett' : 'etiketter'} på ${t.name} mm tape · ${Math.round(total)} mm tape${copies > 1 ? ` per kopi (${copies} kopier)` : ''}
+          ${mirror ? ' · speilvendt' : ''}${chain ? ' · siste klippes ved neste utskrift' : ''}</p>
+        <div class="preview-strip">
+          ${pieces.map((p, pi) => html`
+            ${pi > 0 && html`<div class="preview-cut" title="Klippes her"><${Icon} name="scissors"/></div>`}
+            <div class="preview-piece" style=${{ background: col.bg, transform: mirror ? 'scaleX(-1)' : '' }}>
+              ${p.map(i => urls[i] ? html`<img src=${urls[i]} style=${{ width: len(i) * k + 'px', height: H + 'px', mixBlendMode: multiply ? 'multiply' : 'normal' }}/>`
+                : html`<div class="preview-wait" style=${{ width: len(i) * k + 'px', height: H + 'px' }}>…</div>`)}
+            </div>`)}
+        </div>
+        ${findings.length > 0 && html`<div class="preview-findings">${findings.map(f => html`<div class=${f.level}><${Icon} name=${f.level === 'error' ? 'x' : 'warn'}/>
+          ${doc.segments.length > 1 ? `Etikett ${f.seg + 1}: ` : ''}${f.message}</div>`)}</div>`}
+        <div class="preview-actions">
+          <span class="muted">Svart-hvitt i 180 dpi, slik skriveren får det.</span>
+          <div class="spacer"></div>
+          <button class="btn" onClick=${onClose}>Avbryt</button>
+          <button class="btn primary" autofocus disabled=${printing} onClick=${onPrint}><${Icon} name="print"/>Skriv ut</button>
+        </div>
+      </div>
+    </div>`;
+}
+
 // ---------------------------------------------------------------- row of labels
 
-function Row({ doc, cur, colours: col, onSelect, onCut, onAdd, onMenu, onRestart }) {
+function Row({ doc, cur, colours: col, exact, onSelect, onCut, onAdd, onMenu, onRestart }) {
   return html`
     <div class="row">
       <div class="row-scroll">
@@ -482,8 +534,9 @@ function Row({ doc, cur, colours: col, onSelect, onCut, onAdd, onMenu, onRestart
                onClick=${() => onCut(i - 1)}><${Icon} name=${doc.cuts[i - 1] ? 'scissors' : 'link'}/></button>`}
           <button class=${'thumb' + (i === cur ? ' cur' : '')} key=${'s' + i} title=${`Etikett ${i + 1} – høyreklikk for flere valg`}
                   onClick=${() => onSelect(i)} onContextMenu=${e => { e.preventDefault(); onMenu(i, e.clientX, e.clientY); }}>
-            <${Svg} cls="thumb-svg" svg=${D.segmentSvg(s, doc.tape, { bg: col.bg, ink: col.ink })}
-                    style=${{ width: (D.segLength(s) / D.TAPES[doc.tape].width) * 40 + 'px' }}/>
+            ${exact && exact[i] ? html`<img class="thumb-img" src=${exact[i]} style=${{ width: (D.segLength(s) / D.TAPES[doc.tape].width) * 40 + 'px' }}/>`
+              : html`<${Svg} cls="thumb-svg" svg=${D.segmentSvg(s, doc.tape, { bg: col.bg, ink: col.ink })}
+                    style=${{ width: (D.segLength(s) / D.TAPES[doc.tape].width) * 40 + 'px' }}/>`}
           </button>`)}
         <button class="add-seg" onClick=${onAdd} title="Legg til en etikett til i rekken"><${Icon} name="plus"/> Legg til etikett</button>
       </div>
@@ -589,7 +642,9 @@ function App() {
   const [chain, setChain] = useState(false);
   const [mirror, setMirror] = useState(false);
   const [exact, setExact] = useState(false);
-  const [exactPng, setExactPng] = useState(null);
+  const [exactPngs, setExactPngs] = useState([]);
+  const [preview, setPreview] = useState(false);
+  const [previewFirst, setPreviewFirst] = useState(LS.get('previewFirst', false));
   const [menu, setMenu] = useState(null);
   const [ctx, setCtx] = useState(null);           // right-click menu: {id, x, y, range}
   const [symbolFor, setSymbolFor] = useState(null);     // 'new' | item id
@@ -700,11 +755,13 @@ function App() {
   }, [doc]);
 
   useEffect(() => {
-    if (!exact || !doc) { setExactPng(null); return; }
-    const t = setTimeout(() => postJSON('/api/render', { tape: doc.tape, svg: D.segmentSvg(doc.segments[cur], doc.tape, { print: true }) })
-      .then(b => setExactPng(URL.createObjectURL(b))).catch(() => {}), 150);
-    return () => clearTimeout(t);
-  }, [exact, doc, cur]);
+    if ((!exact && !preview) || !doc) { setExactPngs([]); return; }
+    let alive = true;
+    const t = setTimeout(() => Promise.all(doc.segments.map(s => printPng(doc.tape, D.segmentSvg(s, doc.tape, { print: true })).catch(() => null)))
+      .then(urls => { if (alive) setExactPngs(urls); }), 150);
+    return () => { alive = false; clearTimeout(t); };
+  }, [exact, preview, doc]);
+  const exactPng = exactPngs[cur] || null;
 
   const findings = useMemo(() => {
     const per = {};
@@ -916,9 +973,11 @@ function App() {
     const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'etikett.png'; a.click();
   }
 
-  async function doPrint(d = doc) {
+  async function doPrint(d = doc, fromPreview = false) {
     if (printing) return;
     if (blocked && d === doc) { toast(blocked, 'error'); return; }
+    if (d === doc && previewFirst && !fromPreview) { setEditing(null); setPreview(true); return; }
+    setPreview(false);
     const errs = allFindings.filter(f => f.level === 'error');
     if (d === doc && errs.length && !confirm(`Utskriftskontrollen fant problemer:\n\n${errs.map(f => '• ' + f.message).join('\n')}\n\nSkrive ut likevel?`)) return;
     setPrinting(true); setPrintMsg(''); setEditing(null);
@@ -966,6 +1025,7 @@ function App() {
           ${menu === 'main' && html`<div class="menu right">
             <button onClick=${restart}>Start på nytt</button>
             <button onClick=${() => { setMenu(null); lbxInput.current.click(); }}>Åpne P-touch-fil (.lbx) …</button>
+            <button onClick=${() => { setMenu(null); setEditing(null); setPreview(true); }}>Forhåndsvisning …</button>
             <button onClick=${exportPng}>Last ned som bilde (PNG)</button>
             <button onClick=${saveTemplate}>Lagre som mal …</button>
           </div>`}
@@ -979,7 +1039,7 @@ function App() {
           onDeleteTemplate=${async t => { if (confirm(`Slette malen «${t.title}»?`)) { await del('/api/templates/' + t.id); reloadLibrary(); } }}/>
 
         <main class="work">
-          <${Row} doc=${doc} cur=${cur} colours=${col} onSelect=${selectSeg} onAdd=${() => addSegment()} onMenu=${segMenu} onRestart=${restart}
+          <${Row} doc=${doc} cur=${cur} colours=${col} exact=${exact ? exactPngs : null} onSelect=${selectSeg} onAdd=${() => addSegment()} onMenu=${segMenu} onRestart=${restart}
             onCut=${i => changeDoc(d => { d.cuts[i] = !d.cuts[i]; })}/>
           ${menu && typeof menu === 'object' && html`<div class="menu" style=${{ left: menu.x + 'px', top: menu.y + 'px', position: 'fixed' }}>
             <button onClick=${() => segAction('dup', menu.i)}>Dupliser</button>
@@ -1023,6 +1083,7 @@ function App() {
             <div class="spacer"></div>
             <label class="field" title="Hvor mange ganger hele rekken skrives ut">Antall <input type="number" min="1" max="200" value=${copies} onInput=${e => setCopies(Math.max(1, Number(e.target.value) || 1))}/></label>
             <label class="check" title="Ikke mat ut og klipp etter siste etikett. Sparer tape når du skriver ut flere ganger på rad: den siste klippes ved neste utskrift."><input type="checkbox" checked=${chain} onChange=${e => setChain(e.target.checked)}/> Ikke klipp siste</label>
+            <label class="check" title="Vis nøyaktig hva som skrives ut før det sendes til skriveren"><input type="checkbox" checked=${previewFirst} onChange=${e => { setPreviewFirst(e.target.checked); LS.set('previewFirst', e.target.checked); }}/> Forhåndsvis</label>
             <label class="check" title="Speilvendt utskrift, for klar tape som skal leses fra baksiden"><input type="checkbox" checked=${mirror} onChange=${e => setMirror(e.target.checked)}/> Speilvend</label>
             <button class="btn primary" disabled=${printing || !!blocked} title=${blocked || 'Skriv ut (Ctrl+Enter)'} onClick=${() => doPrint()}>
               <${Icon} name="print"/>${printing ? (printMsg || 'Skriver ut …') : pieces > 1 ? `Skriv ut ${pieces} etiketter` : 'Skriv ut'}
@@ -1045,6 +1106,8 @@ function App() {
         });
         setSymbolFor(null);
       }}/>`}
+      ${preview && html`<${PrintPreview} doc=${doc} urls=${exactPngs} colours=${col} copies=${copies} mirror=${mirror} chain=${chain}
+        findings=${allFindings} printing=${printing} onClose=${() => setPreview(false)} onPrint=${() => doPrint(doc, true)}/>`}
       ${ctx && seg.items.some(i => i.id === ctx.id) && html`<${ContextMenu} key=${ctx.id + ctx.x + ',' + ctx.y} ctx=${ctx}
         item=${seg.items.find(i => i.id === ctx.id)} fonts=${fonts} onClose=${closeCtx}
         onFormat=${patch => formatText(ctx.id, ctx.range, patch, 'fmt' + ctx.id + Object.keys(patch).join())}
