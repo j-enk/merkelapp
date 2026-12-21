@@ -46,28 +46,17 @@ python3 -m venv .venv
 .venv/bin/python -m pytest tests                    # krever Chrome for nettlesertestene
 ```
 
-USB-tilgang krever udev-regelen fra etikettor (`/etc/udev/rules.d/20-usb-ptouch-permissions.rules`).
+USB-tilgang: `sudo cp packaging/60-merkelapp-ptouch.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger`.
 
 ## Raspberry Pi (skriveren på nettet)
 
-Serveren trenger ikke skrivebord. Koble skriveren til Pi-en med USB:
+Serveren trenger ikke skrivebord. Med skriveren koblet til en Raspberry Pi kan alle i hjemmenettet bruke Merkelapp
+fra nettleseren, også på mobilen. Pi-en kan samtidig dele gamle USB-skrivere som nettverksskrivere (CUPS/AirPrint).
+Trinn for trinn: **[docs/raspberry-pi.md](docs/raspberry-pi.md)**.
 
-```sh
-sudo apt install python3-venv libusb-1.0-0 fonts-liberation2 fontconfig
-git clone … etikettor && git clone … merkelapp && cd merkelapp
-python3 -m venv .venv && .venv/bin/pip install --no-deps -e ../etikettor && .venv/bin/pip install -e .
-sudo cp ../etikettor/packaging/20-usb-ptouch-permissions.rules /etc/udev/rules.d/   # eller tilsvarende regel
-.venv/bin/python -m merkelapp --host 0.0.0.0
-```
-
-Når serveren lytter på nettverket, krever den en tilgangsnøkkel. Ved oppstart skriver den ut en lenke som
-`http://<pi>:8765/?token=…`. Åpne lenken én gang på hver enhet (PC eller mobil), så husker nettleseren nøkkelen.
-Maskinen serveren kjører på, trenger ingen nøkkel.
-
-For at serveren skal starte av seg selv, bruk `packaging/merkelapp.service` (se kommentaren i fila).
-
-Ikke testet ennå: at hjulpakkene `resvg-py` og `zxing-cpp` finnes for Pi-ens arkitektur (aarch64). De bør finnes
-for 64-bits Raspberry Pi OS.
+Kort fortalt: `--host 0.0.0.0` gjør serveren tilgjengelig på nettet. Da krever den en tilgangsnøkkel, og ved oppstart
+skriver den ut en lenke `http://<pi>:8765/?token=…`. Åpne lenken én gang på hver enhet. USB-tilgang uten innlogget
+bruker gir `packaging/60-merkelapp-ptouch.rules` (gruppen `plugdev`).
 
 ## Oppbygning
 
