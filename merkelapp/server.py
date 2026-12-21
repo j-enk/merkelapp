@@ -5,6 +5,7 @@ REST (JSON unless noted):
     GET  /api/fonts                    installed font families
     GET  /api/font?family=&bold=&italic=   the font file (the browser uses the server's fonts: same look as print)
     GET  /api/barcode?kind=qr|code128&data=  modules to draw
+    GET  /api/fonts/google?q=&category=   Google Fonts catalogue; POST {family} downloads, DELETE ?family= removes
     GET  /api/symbols?q=               emoji / symbols
     GET  /api/icons?q=&set=            vector icons (Material Design / Home Assistant, Lucide, Tabler)
     GET  /api/icons/sets               the icon collections
@@ -102,13 +103,47 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
     @app.get("/api/fonts")
     async def fonts():
         from etikettor.render import system_font_families
+        from . import gfonts
         fams = list(system_font_families())
         first = "Liberation Sans"
-        return [first] + [f for f in fams if f != first]
+        google = sorted(gfonts.installed(), key=str.lower)
+        return [first] + google + [f for f in fams if f != first and f not in google]
+
+    @app.get("/api/fonts/google")
+    async def google_fonts(q: str = "", category: str = "", limit: int = 120):
+        from . import gfonts
+        try:
+            cat = await asyncio.to_thread(gfonts.catalog)
+        except gfonts.FontError as e:
+            raise HTTPException(502, str(e))
+        have = gfonts.installed()
+        words = q.lower().split()
+        out = [dict(f, installed=f["family"] in have) for f in cat
+               if all(w in f["family"].lower() for w in words) and (not category or f["category"] == category)]
+        return {"total": len(out), "fonts": out[:max(1, min(limit, 500))],
+                "categories": sorted({f["category"] for f in cat if f["category"]})}
+
+    @app.post("/api/fonts/google")
+    async def google_font_install(body: dict):
+        from . import gfonts
+        try:
+            return await asyncio.to_thread(gfonts.install, str(body.get("family", "")))
+        except gfonts.FontError as e:
+            raise HTTPException(502, str(e))
+
+    @app.delete("/api/fonts/google")
+    async def google_font_remove(family: str):
+        from . import gfonts
+        await asyncio.to_thread(gfonts.remove, family)
+        return {"ok": True}
 
     @app.get("/api/font")
     async def font(family: str, bold: bool = False, italic: bool = False):
         from etikettor.render import fc_match
+        from . import gfonts
+        g = gfonts.font_file(family, bold, italic)
+        if g:
+            return FileResponse(g, headers={"Cache-Control": "max-age=86400", "X-Font-Family": family})
         if family in ("Noto Emoji",):
             files = [f for f in rasterize.extra_fonts() if "NotoEmoji" in f]
             if files:

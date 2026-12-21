@@ -23,11 +23,17 @@ class RenderError(ValueError):
 
 
 @lru_cache(maxsize=1)
-def extra_fonts() -> list[str]:
+def bundled_fonts() -> tuple[str, ...]:
     """Fonts shipped with etikettor (monochrome Noto Emoji for symbols)."""
     import etikettor
     d = Path(etikettor.__file__).resolve().parent / "fonts"
-    return [str(p) for p in d.glob("*.ttf")]
+    return tuple(str(p) for p in d.glob("*.ttf"))
+
+
+def extra_fonts() -> list[str]:
+    """Bundled fonts plus the fonts downloaded from Google Fonts (read each time: fonts can be added while running)."""
+    from .gfonts import all_files
+    return list(bundled_fonts()) + all_files()
 
 
 def svg_length(svg: str) -> float:

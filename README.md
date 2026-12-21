@@ -20,6 +20,9 @@ Lag og skriv ut etiketter på Brother P-touch (PT-P700/P750W-klassen, alle TZe-b
   «lys» og «ruter». Emoji finnes fortsatt i egen fane.
 - **Flere etiketter i rekke:** ✂ mellom to etiketter betyr at det klippes der, 🔗 betyr at de henger sammen. Hele
   raden går til skriveren som én jobb.
+- **Fonter:** alle fonter som er installert på maskinen serveren kjører på, pluss fonter fra Google Fonts. Fonter
+  fra Google legger du til med «Flere fonter …» (ved fontvalget eller i høyreklikkmenyen). De lagres i
+  `~/.local/share/merkelapp/fonts`, og både skjermen og utskriften bruker dem med en gang.
 - **Historikk og maler:** alt du skriver ut lagres og kan åpnes og skrives ut igjen. Gamle P-touch-filer (`.lbx`) kan
   importeres.
 
@@ -77,5 +80,6 @@ for 64-bits Raspberry Pi OS.
 | `merkelapp/barcodes.py` | QR- og Code 128-moduler (samme koder på skjerm og papir) |
 | `merkelapp/store.py` | historikk og maler (`~/.local/share/merkelapp`) |
 | `merkelapp/convert.py` | `.lbx` / etikettor → Merkelapp-dokument (dokumentformatet er beskrevet her) |
+| `merkelapp/gfonts.py` | Google Fonts: katalog, nedlasting, fontfiler for skjerm og utskrift |
 | `merkelapp/icons/` | ikonsamlingene (pakket av `tools/build_icons.py`, med lisensene) og søket |
 | `merkelapp/web/` | nettappen: Preact + htm uten byggesteg; `js/doc.js` er modellen, layout og SVG |

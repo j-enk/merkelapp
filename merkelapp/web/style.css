@@ -212,3 +212,15 @@ input[type=number] { width: 70px; }
 .preview-findings .warn { color: var(--warn); } .preview-findings .error { color: var(--err); }
 .preview-actions { display: flex; align-items: center; gap: 10px; padding: 10px 14px 14px; }
 .preview-actions .muted { color: var(--muted); font-size: 12px; }
+
+/* Google Fonts picker */
+.font-search { display: flex; gap: 0; }
+.font-search .search { flex: 1; }
+.font-search .sample { flex: 1.3; padding-left: 0; }
+.font-search .sample input { padding-left: 10px; }
+.font-list { flex: 1; overflow: auto; padding: 0 10px 10px; }
+.font-row { display: flex; align-items: center; gap: 12px; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+.font-row.cur { background: var(--accent-soft); border-radius: 8px; }
+.font-name { width: 190px; flex: none; display: flex; flex-direction: column; }
+.font-name small { color: var(--muted); }
+.font-sample { flex: 1; font-size: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

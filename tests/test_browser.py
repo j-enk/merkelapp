@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from helpers import Server, chrome  # noqa: E402
+from helpers import Server, chrome, fake_google_fonts  # noqa: E402
 
 HAVE_CHROME = os.path.exists("/usr/bin/google-chrome") or shutil.which("chromium")
 
@@ -253,6 +253,27 @@ class BrowserTest(unittest.TestCase):
             p.wait_for_selector(".toast.ok")
             self.assertEqual(len(srv.state["jobs"][0]["images"]), 2)
             self.assertFalse(p.is_visible(".modal.preview"))
+
+    def test_google_font(self):
+        undo = fake_google_fonts()
+        try:
+            with Server(tape=12) as srv:
+                p = self.open(srv)
+                p.keyboard.type("Hei")
+                p.keyboard.press("Escape")
+                p.click(".hit.hit-text")
+                p.click("text=Flere fonter …")
+                p.wait_for_selector(".font-row >> text=Testfont")
+                p.click(".font-row:has-text('Testfont') >> text=Legg til")
+                p.wait_for_function("JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0].items[0].font === 'Testfont'")
+                self.assertFalse(p.is_visible(".font-list"))
+                self.assertIn("Testfont", p.evaluate("fetch('/api/fonts').then(r => r.json())"))
+                r = p.evaluate("fetch('/api/font?family=Testfont').then(r => r.status)")
+                self.assertEqual(r, 200)
+                from merkelapp import rasterize
+                self.assertTrue(any("Testfont" in f for f in rasterize.extra_fonts()))   # print sees it at once
+        finally:
+            undo()
 
 
 if __name__ == "__main__":

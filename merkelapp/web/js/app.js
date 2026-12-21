@@ -354,7 +354,7 @@ function resize(o, orig, h, dx, dy) {
 const H_ALIGN = [['left', 'Venstrejustert'], ['center', 'Midtstilt'], ['right', 'Høyrejustert']];
 const V_ALIGN = [['top', 'Øverst'], ['middle', 'Midt på'], ['bottom', 'Nederst']];
 
-function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, onReplaceImage, onSegLength, onValign, findings }) {
+function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, onReplaceImage, onSegLength, onValign, onMoreFonts, findings }) {
   if (!item) return html`
     <div class="inspector">
       <label class="field">Lengde
@@ -373,6 +373,7 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
     <input class="grow" list="fontlist" value=${item.font} title="Font"
            onChange=${e => set(o => { D.styleRange(o, null, null, { font: e.target.value || 'Liberation Sans' }); })}/>
     <datalist id="fontlist">${fonts.map(f => html`<option value=${f}/>`)}</datalist>
+    <button class="btn ghost" title="Finn og legg til fonter fra Google Fonts" onClick=${onMoreFonts}>Flere fonter …</button>
     <span class="size">
       <button class=${'chip' + (item.autoSize ? ' on' : '')} title="Tilpass størrelsen så teksten fyller tapen" onClick=${() => set(o => {
         o.autoSize = !o.autoSize;
@@ -428,7 +429,7 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
 
 // ---------------------------------------------------------------- right-click menu (like PowerPoint: mini toolbar + list)
 
-function ContextMenu({ ctx, item, fonts, onFormat, onSet, onValign, onDuplicate, onDelete, onClose }) {
+function ContextMenu({ ctx, item, fonts, onFormat, onSet, onValign, onDuplicate, onDelete, onClose, onMoreFonts }) {
   const ref = useRef(null);
   const [pos, setPos] = useState({ left: ctx.x, top: ctx.y });
   useLayoutEffect(() => {                        // keep it inside the window
@@ -449,9 +450,10 @@ function ContextMenu({ ctx, item, fonts, onFormat, onSet, onValign, onDuplicate,
         <div class="ctx-head">${range ? `Markert tekst (${range[1] - range[0]} tegn)` : 'Hele teksten'}</div>
         <div class="ctx-row">
           <select class="ctx-font" value=${st.font ?? ''} title="Font" style=${{ fontFamily: st.font ? `"${st.font}"` : 'inherit' }}
-                  onChange=${e => onFormat({ font: e.target.value })}>
+                  onChange=${e => { if (e.target.value === '__more') { onMoreFonts(); return; } onFormat({ font: e.target.value }); }}>
             ${st.font == null && html`<option value="">(flere fonter)</option>`}
             ${fonts.map(f => html`<option value=${f} style=${{ fontFamily: `"${f}"` }}>${f}</option>`)}
+            <option value="__more">Flere fonter fra Google …</option>
           </select>
           <span class="ctx-size">
             <button onPointerDown=${keep} title="Mindre" onClick=${() => step(-1)}>−</button>
@@ -480,6 +482,73 @@ function ContextMenu({ ctx, item, fonts, onFormat, onSet, onValign, onDuplicate,
       <div class="ctx-sep"></div>
       <button onPointerDown=${keep} onClick=${() => { onClose(); onDuplicate(); }}>Dupliser <small>Ctrl+D</small></button>
       <button class="danger" onPointerDown=${keep} onClick=${() => { onClose(); onDelete(); }}>Fjern <small>Delete</small></button>
+    </div>`;
+}
+
+// ---------------------------------------------------------------- Google Fonts
+
+const FONT_CATS = { 'Sans Serif': 'Uten seriffer', 'Serif': 'Med seriffer', 'Display': 'Dekor', 'Handwriting': 'Håndskrift',
+                    'Monospace': 'Fast bredde' };
+const previewLinks = new Set();
+function googlePreview(family, text) {          // the font from Google just for the preview (only the letters shown)
+  const key = family + '|' + text;
+  if (previewLinks.has(key)) return;
+  previewLinks.add(key);
+  const l = document.createElement('link');
+  l.rel = 'stylesheet';
+  l.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}&text=${encodeURIComponent(text + family)}`;
+  document.head.appendChild(l);
+}
+
+function FontPicker({ sample, current, onUse, onClose, onChanged, toast }) {
+  const [q, setQ] = useState(''), [cat, setCat] = useState(''), [res, setRes] = useState(null), [err, setErr] = useState('');
+  const [text, setText] = useState(sample || 'Kabel A – Stue 2 · Æøå 123');
+  const [busy, setBusy] = useState(null);
+  const load = () => getJSON(`/api/fonts/google?q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&limit=60`)
+    .then(r => { setRes(r); setErr(''); }).catch(e => setErr(e.message));
+  useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [q, cat]);
+  const add = async f => {
+    setBusy(f.family);
+    try {
+      await postJSON('/api/fonts/google', { family: f.family });
+      await onChanged();
+      await D.ensureFont(f.family);
+      onUse(f.family);
+      toast(`«${f.family}» er lagt til.`, 'ok');
+      load();
+    } catch (e) { toast(e.message, 'error', 6000); }
+    finally { setBusy(null); }
+  };
+  const remove = async f => {
+    await del('/api/fonts/google?family=' + encodeURIComponent(f.family));
+    await onChanged(); load();
+  };
+  return html`
+    <div class="modal-bg" onPointerDown=${onClose}>
+      <div class="modal wide" onPointerDown=${e => e.stopPropagation()} onKeyDown=${e => { if (e.key === 'Escape') onClose(); }}>
+        <div class="modal-head"><b>Flere fonter</b><button class="btn icon-only" onClick=${onClose}><${Icon} name="x"/></button></div>
+        <div class="icon-tabs">
+          <button class=${'chip' + (cat === '' ? ' on' : '')} onClick=${() => setCat('')}>Alle</button>
+          ${Object.entries(FONT_CATS).map(([k, l]) => html`<button class=${'chip' + (cat === k ? ' on' : '')} onClick=${() => setCat(k)}>${l}</button>`)}
+        </div>
+        <div class="font-search">
+          <label class="search"><${Icon} name="search"/><input autofocus placeholder="Søk etter font: Roboto, Oswald, Caveat …" value=${q} onInput=${e => setQ(e.target.value)}/></label>
+          <label class="search sample"><input title="Prøvetekst" value=${text} onInput=${e => setText(e.target.value)}/></label>
+        </div>
+        <div class="picker-note">${err || (res ? `${res.total} fonter fra Google Fonts, de mest brukte først. Lagt til fonter brukes både på skjermen og i utskriften.` : 'Henter …')}</div>
+        <div class="font-list">
+          ${(res?.fonts || []).map(f => { googlePreview(f.family, text); return html`
+            <div class=${'font-row' + (f.family === current ? ' cur' : '')} key=${f.family}>
+              <div class="font-name"><b>${f.family}</b><small>${FONT_CATS[f.category] || f.category}${f.styles.includes('700') ? ' · fet' : ''}${f.styles.some(s => s.endsWith('i')) ? ' · kursiv' : ''}</small></div>
+              <div class="font-sample" style=${{ fontFamily: `"${f.family}", sans-serif` }}>${text}</div>
+              ${f.installed ? html`
+                <button class="btn" onClick=${() => onUse(f.family)}>Bruk</button>
+                <button class="btn icon-only ghost" title="Fjern fonten" onClick=${() => remove(f)}><${Icon} name="trash"/></button>`
+              : html`<button class="btn primary" disabled=${busy} onClick=${() => add(f)}>${busy === f.family ? 'Henter …' : 'Legg til'}</button>`}
+            </div>`; })}
+        </div>
+        <div class="picker-foot">Fontene lastes ned fra Google Fonts (fritt lisensiert, stort sett SIL Open Font License) og lagres på serveren.</div>
+      </div>
     </div>`;
 }
 
@@ -646,7 +715,8 @@ function App() {
   const [preview, setPreview] = useState(false);
   const [previewFirst, setPreviewFirst] = useState(LS.get('previewFirst', false));
   const [menu, setMenu] = useState(null);
-  const [ctx, setCtx] = useState(null);           // right-click menu: {id, x, y, range}
+  const [ctx, setCtx] = useState(null);
+  const [fontPicker, setFontPicker] = useState(null);    // {id, range}: where a chosen font goes           // right-click menu: {id, x, y, range}
   const [symbolFor, setSymbolFor] = useState(null);     // 'new' | item id
   const [, bump] = useState(0);
   const undo = useRef({ stack: [], i: -1, key: null, at: 0 });
@@ -676,13 +746,14 @@ function App() {
       setDoc(d, null, true);
       setEditing(d.segments[0].items.find(x => x.type === 'text' && !x.text)?.id || null);
     }).catch(e => toast('Får ikke kontakt med serveren: ' + e.message, 'error', 8000));
-    getJSON('/api/fonts').then(setFonts).catch(() => {});
+    reloadFonts();
     reloadLibrary();
     live.current = new Live(m => {
       if (m.type === 'status') setStatus(m.status);
     }, setOnline);
   }, []);
 
+  const reloadFonts = () => getJSON('/api/fonts').then(setFonts).catch(() => {});
   const reloadLibrary = () => {
     getJSON('/api/history?search=' + encodeURIComponent(search)).then(setHistory).catch(() => {});
     getJSON('/api/templates').then(setTemplates).catch(() => {});
@@ -1064,7 +1135,8 @@ function App() {
           <${Inspector} item=${item} seg=${seg} fonts=${fonts} onChange=${change} findings=${findings}
             onDelete=${() => removeItem(sel)} onArrange=${() => change(s => D.arrange(s, doc.tape))}
             onSymbol=${() => setSymbolFor(sel)} onReplaceImage=${() => { replaceFor.current = sel; fileInput.current.click(); }}
-            onSegLength=${v => change(s => { s.length = v; })} onValign=${k => valign(sel, k)}/>
+            onSegLength=${v => change(s => { s.length = v; })} onValign=${k => valign(sel, k)}
+            onMoreFonts=${() => setFontPicker({ id: sel, range: null })}/>
 
           <footer class="bottom">
             <div class="check-wrap">
@@ -1112,7 +1184,13 @@ function App() {
         item=${seg.items.find(i => i.id === ctx.id)} fonts=${fonts} onClose=${closeCtx}
         onFormat=${patch => formatText(ctx.id, ctx.range, patch, 'fmt' + ctx.id + Object.keys(patch).join())}
         onSet=${patch => setItem(ctx.id, patch)} onValign=${k => valign(ctx.id, k)}
-        onDuplicate=${() => duplicateItem(seg.items.find(i => i.id === ctx.id))} onDelete=${() => removeItem(ctx.id)}/>`}
+        onDuplicate=${() => duplicateItem(seg.items.find(i => i.id === ctx.id))} onDelete=${() => removeItem(ctx.id)}
+        onMoreFonts=${() => { setFontPicker({ id: ctx.id, range: ctx.range }); setCtx(null); }}/>`}
+      ${fontPicker && html`<${FontPicker} toast=${toast} onChanged=${reloadFonts}
+        current=${seg.items.find(i => i.id === fontPicker.id)?.font}
+        sample=${(seg.items.find(i => i.id === fontPicker.id)?.text || '').split('\n')[0]}
+        onClose=${() => setFontPicker(null)}
+        onUse=${f => { if (fontPicker.id) formatText(fontPicker.id, fontPicker.range, { font: f }); setFontPicker(null); }}/>`}
       <${Toasts} toasts=${toasts}/>
     </div>`;
 }

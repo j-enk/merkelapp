@@ -75,3 +75,26 @@ def chrome():
     pw = sync_playwright().start()
     browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome", headless=True)
     return pw, browser
+
+
+def fake_google_fonts():
+    """Google Fonts without the network: one family 'Testfont' (a copy of a local serif font). Returns undo."""
+    import json
+    import subprocess
+    from merkelapp import gfonts
+    ttf = subprocess.run(["fc-match", "-f", "%{file}", "DejaVu Serif"], capture_output=True, text=True).stdout
+    meta = {"familyMetadataList": [
+        {"family": "Testfont", "category": "Serif", "popularity": 1, "subsets": ["latin"], "fonts": {"400": {}}},
+        {"family": "Annen", "category": "Display", "popularity": 2, "subsets": ["latin"], "fonts": {"400": {}, "700": {}}}]}
+    real = gfonts._get
+
+    def get(url, timeout=30):
+        if url == gfonts.CATALOG_URL:
+            return (")]}'\n" + json.dumps(meta)).encode()
+        if url.startswith(gfonts.CSS_URL):
+            return b"@font-face { font-family: 'Testfont'; font-style: normal; font-weight: 400; src: url(https://x.test/t.ttf) format('truetype'); }"
+        if url == "https://x.test/t.ttf":
+            return open(ttf, "rb").read()
+        raise gfonts.FontError("offline")
+    gfonts._get = get
+    return lambda: setattr(gfonts, "_get", real)
