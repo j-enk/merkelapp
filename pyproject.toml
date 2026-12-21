@@ -9,7 +9,6 @@ description = "Label maker for Brother P-touch printers: web interface, SVG labe
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
 dependencies = [
-    "etikettor",          # the printing engine (fork with all tape widths); install with --no-deps (no Qt needed)
     "fastapi>=0.110",
     "uvicorn>=0.29",
     "websockets>=12",
@@ -28,4 +27,4 @@ merkelapp = "merkelapp.__main__:main"
 include = ["merkelapp*"]
 
 [tool.setuptools.package-data]
-merkelapp = ["web/*", "web/**/*", "icons/*"]
+merkelapp = ["web/*", "web/**/*", "icons/*", "fonts/*"]

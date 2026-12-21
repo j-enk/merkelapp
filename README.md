@@ -26,8 +26,9 @@ Lag og skriv ut etiketter på Brother P-touch (PT-P700/P750W-klassen, alle TZe-b
 - **Historikk og maler:** alt du skriver ut lagres og kan åpnes og skrives ut igjen. Gamle P-touch-filer (`.lbx`) kan
   importeres.
 
-Utskriftsmotoren (USB-raster, statusspørring og tapetabell) kommer fra
-[etikettor-forken](https://github.com/dajuly20/etikettor) (grenen `alle-tapebredder`). Den brukes uten Qt.
+Utskriftsmotoren (`merkelapp/ptouch/`) er hentet fra [Etikettor](https://github.com/dajuly20/etikettor) av Julian
+Wiche, GPL-3: tapetabellen, statusspørringen og USB-raster, fontoppslag, Code 128 og lesing av `.lbx`. Den er
+utvidet med alle tapebredder og direkte USB-utskrift, og kjører uten Qt.
 
 ## Starte
 
@@ -41,7 +42,6 @@ Den finnes også i appmenyen som «Merkelapp». Adressen er http://127.0.0.1:876
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install --no-deps -e ../etikettor      # motoren, uten PyQt5
 .venv/bin/pip install -e .
 .venv/bin/python -m pytest tests                    # krever Chrome for nettlesertestene
 ```
@@ -68,7 +68,15 @@ bruker gir `packaging/60-merkelapp-ptouch.rules` (gruppen `plugdev`).
 | `merkelapp/checks.py` | utskriftskontroll |
 | `merkelapp/barcodes.py` | QR- og Code 128-moduler (samme koder på skjerm og papir) |
 | `merkelapp/store.py` | historikk og maler (`~/.local/share/merkelapp`) |
-| `merkelapp/convert.py` | `.lbx` / etikettor → Merkelapp-dokument (dokumentformatet er beskrevet her) |
+| `merkelapp/ptouch/` | skrivermotoren: tapetabell, status og raster over USB, fonter, Code 128, `.lbx` (fra Etikettor) |
+| `merkelapp/convert.py` | `.lbx` → Merkelapp-dokument (dokumentformatet er beskrevet her) |
 | `merkelapp/gfonts.py` | Google Fonts: katalog, nedlasting, fontfiler for skjerm og utskrift |
 | `merkelapp/icons/` | ikonsamlingene (pakket av `tools/build_icons.py`, med lisensene) og søket |
 | `merkelapp/web/` | nettappen: Preact + htm uten byggesteg; `js/doc.js` er modellen, layout og SVG |
+
+## Lisens
+
+GPL-3.0-or-later, se [LICENSE](LICENSE). Skrivermotoren kommer fra Etikettor (GPL-3). Ikonene har egne lisenser
+(Pictogrammers Free License for Material Design Icons, ISC for Lucide, MIT for Tabler, se
+`merkelapp/icons/LICENSE-*`). Noto Emoji har
+SIL Open Font License (`merkelapp/fonts/OFL.txt`).

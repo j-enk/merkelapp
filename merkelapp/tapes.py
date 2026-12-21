@@ -1,7 +1,7 @@
-"""Tape widths in millimetres (from etikettor's table, which matches Brother's print-head data)."""
+"""Tape widths in millimetres (from the ptouch table, which matches Brother's print-head data)."""
 from __future__ import annotations
 
-from etikettor.model import TAPES, tape_name
+from .ptouch.model import TAPES, tape_name
 
 DPI = 180
 MM_PER_PT = 25.4 / 72

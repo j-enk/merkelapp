@@ -53,9 +53,15 @@ class RasterTest(unittest.TestCase):
         p = rasterize.pieces([a, b, c], [False, True], 12)
         self.assertEqual([i.width for i in p], [round(20 / 25.4 * 180) + round(30 / 25.4 * 180), round(10 / 25.4 * 180)])
 
+    def test_status_reply_round_trip(self):
+        from merkelapp.ptouch.printerstatus import build_status, parse_status
+        st = parse_status(build_status(width=18, error2=0x10))
+        self.assertEqual(st.media_width_mm, 18)
+        self.assertIn("cover_open", st.errors)
+
     def test_print_job_bytes_from_images(self):
-        from etikettor import usbprint
-        from etikettor.model import Label
+        from merkelapp.ptouch import usbprint
+        from merkelapp.ptouch.model import Label
         imgs = rasterize.pieces([label_svg(20, 24, '<rect x="1" y="3" width="5" height="18"/>')] * 2, [True], 24)
         data = usbprint.job_bytes_pages([Label(tape_mm=24)] * 2, images=imgs)
         self.assertEqual(data.count(b"\x1biz"), 2)
@@ -141,7 +147,6 @@ class StoreTest(unittest.TestCase):
     def test_templates(self):
         ids = {t["id"] for t in store.templates()}
         self.assertIn("b-kabel-12", ids)
-        self.assertTrue(any(i.startswith("e-") for i in ids))          # etikettor's templates converted
         t = store.save_template("Min mal", {"tape": 9, "segments": [], "cuts": []})
         self.assertEqual(store.template(t["id"])["title"], "Min mal")
         store.delete_template(t["id"])
@@ -170,8 +175,10 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(c.get("/static/js/app.js").status_code, 200)
 
     def test_import_lbx(self):
-        from etikettor import compose, lbx
-        lab = compose.build_label(12, ["Hei"], qr="https://x.no")
+        from merkelapp.ptouch import lbx
+        from merkelapp.ptouch.model import BarcodeObject, Box, Label, TextObject
+        lab = Label(tape_mm=12, objects=[TextObject(box=Box(30, 2, 40, 20), text="Hei"),
+                                         BarcodeObject(box=Box(2, 2, 25, 25), data="https://x.no")])
         path = Path(tempfile.mkdtemp()) / "a.lbx"
         lbx.save(lab, str(path))
         r = self.client.post("/api/import", files={"file": ("a.lbx", path.read_bytes())})

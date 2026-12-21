@@ -102,7 +102,7 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
 
     @app.get("/api/fonts")
     async def fonts():
-        from etikettor.render import system_font_families
+        from .ptouch.fonts import system_font_families
         from . import gfonts
         system_font_families.cache_clear()          # fonts can be turned on and off while the server runs
         fams = list(system_font_families())
@@ -140,7 +140,7 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
 
     @app.get("/api/font")
     async def font(family: str, bold: bool = False, italic: bool = False):
-        from etikettor.render import fc_match
+        from .ptouch.fonts import fc_match
         from . import gfonts
         g = gfonts.font_file(family, bold, italic)
         if g:
@@ -164,7 +164,7 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
 
     @app.get("/api/symbols")
     async def symbols(q: str = ""):
-        from etikettor import symbols as sym
+        from .ptouch import symbols as sym
         from .fontcover import printable_symbol
         # only symbols the black/white emoji font has (others fall back to grey colour emoji and vanish in print)
         return [{"char": c, "name": n} for c, n in sym.search(q) if printable_symbol(c)][:240]

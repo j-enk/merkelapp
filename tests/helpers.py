@@ -17,8 +17,8 @@ class FakeStatus:
 
 
 def fake_printer(tape=12, colour="white", ink="black"):
-    from etikettor.printerstatus import build_status, parse_status
-    from etikettor.printerstatus import TAPE_COLOURS, TEXT_COLOURS
+    from merkelapp.ptouch.printerstatus import build_status, parse_status
+    from merkelapp.ptouch.printerstatus import TAPE_COLOURS, TEXT_COLOURS
     tc = {v: k for k, v in TAPE_COLOURS.items()}[colour]
     ic = {v: k for k, v in TEXT_COLOURS.items()}[ink]
     state = {"tape": tape, "jobs": []}

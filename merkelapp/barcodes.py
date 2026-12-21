@@ -1,7 +1,7 @@
 """QR codes and Code 128 as module data for the browser (it draws them as SVG rectangles).
 
 One implementation for screen and print: the browser puts these modules into the label SVG, the server renders
-that SVG. QR uses the qrcode library, Code 128 etikettor's encoder.
+that SVG. QR uses the qrcode library, Code 128 the encoder in ptouch/code128.py.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def qr(data: str, ecc: str = "M") -> dict:
 
 @lru_cache(maxsize=256)
 def code128(data: str) -> dict:
-    from etikettor.render import code128_modules
+    from .ptouch.code128 import code128_modules
     if not data:
         raise BarcodeError("Tom strekkode")
     try:

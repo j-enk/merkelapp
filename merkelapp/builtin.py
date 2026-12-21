@@ -1,4 +1,4 @@
-"""Built-in templates: a few Norwegian ones plus etikettor's built-in templates (converted)."""
+"""Built-in templates: a few Norwegian ones."""
 from __future__ import annotations
 
 from functools import lru_cache
@@ -36,16 +36,4 @@ OWN = [
 def builtin_templates() -> list[dict]:
     out = [{"id": f"b-{tid}", "title": title, "tape": tape, "builtin": True, "doc": make()}
            for tid, title, tape, make in OWN]
-    try:
-        from etikettor.templates_core import builtin_templates as et_templates
-        from .convert import label_to_doc
-        for t in et_templates():
-            try:
-                doc = label_to_doc(t.make_label())
-            except Exception:
-                continue
-            out.append({"id": "e-" + t.path.stem, "title": t.title, "tape": t.tape_mm, "builtin": True,
-                        "doc": doc})
-    except Exception:
-        pass
     return out

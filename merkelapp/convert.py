@@ -1,4 +1,4 @@
-"""Etikettor/P-touch labels (.lbx, etikettor's Label model) -> Merkelapp documents.
+"""P-touch labels (.lbx, read into the ptouch Label model) -> Merkelapp documents.
 
 Document format (all lengths in mm, font sizes in pt):
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 import base64
 import uuid
 
-from etikettor.model import (BarcodeObject, FrameObject, ImageObject, Label, ShapeObject, TextObject)
+from .ptouch.model import (BarcodeObject, FrameObject, ImageObject, Label, ShapeObject, TextObject)
 
 MM = 25.4 / 72
 
@@ -33,7 +33,7 @@ def _box(o) -> dict:
 
 
 def label_to_segment(lab: Label) -> dict:
-    from etikettor.symbols import is_symbol
+    from .ptouch.symbols import is_symbol
     items = []
     for o in lab.objects:
         it = _box(o)
@@ -65,7 +65,7 @@ def label_to_segment(lab: Label) -> dict:
 
 
 def _family(name: str) -> str:
-    from etikettor.render import fc_match
+    from .ptouch.fonts import fc_match
     m = fc_match(name)
     return m[1] if m else "Liberation Sans"
 
@@ -75,5 +75,5 @@ def label_to_doc(lab: Label) -> dict:
 
 
 def lbx_to_doc(path_or_file) -> dict:
-    from etikettor import lbx
+    from .ptouch import lbx
     return label_to_doc(lbx.load(path_or_file))

@@ -62,12 +62,12 @@ def norsk(msg: str) -> str:
 
 
 def _ERROR_TEXTS() -> dict:
-    from etikettor import printerstatus as ps
+    from .ptouch import printerstatus as ps
     return {k: t for _b, (k, t) in list(ps.ERROR1_BITS.items()) + list(ps.ERROR2_BITS.items())}
 
 
 def status_dict(st) -> dict:
-    from etikettor import printerstatus as ps
+    from .ptouch import printerstatus as ps
     if isinstance(st, ps.PrinterStatus):
         ok = st.tape_mm is not None and not st.errors
         return {"connected": True, "ok": ok, "model": st.model, "tape": st.tape_mm,
@@ -108,13 +108,13 @@ class PrinterService:
     def _query(self):
         if self.query:
             return self.query()
-        from etikettor import printerstatus as ps
+        from .ptouch import printerstatus as ps
         return ps.query_status(queue=os.environ.get("MERKELAPP_CUPS_QUEUE"), timeout=1.5)
 
     def poll(self) -> dict:
         if self.printing:
             return self.status
-        from etikettor import printerstatus as ps
+        from .ptouch import printerstatus as ps
         try:
             st = self._query()
         except ps.PrinterBusy:
@@ -153,8 +153,8 @@ class PrinterService:
             say("Sender til skriveren …")
             if self.print_fn:
                 return self.print_fn(tape, images, copies, chain, mirror, say)
-            from etikettor import usbprint
-            from etikettor.model import Label
+            from .ptouch import usbprint
+            from .ptouch.model import Label
             labels = [Label(tape_mm=tape) for _ in images]
             try:
                 usbprint.print_labels(labels, copies=copies, auto_cut=True, chain=chain, mirror=mirror,

@@ -46,11 +46,9 @@ sudo apt update && sudo apt full-upgrade -y
 sudo apt install -y git python3-venv libusb-1.0-0 fontconfig fonts-liberation2 fonts-dejavu
 
 mkdir -p ~/dev && cd ~/dev
-git clone -b alle-tapebredder https://github.com/j-enk/etikettor.git
 git clone https://github.com/j-enk/merkelapp.git
 cd merkelapp
 python3 -m venv .venv
-.venv/bin/pip install --no-deps -e ../etikettor      # utskriftsmotoren, uten PyQt5
 .venv/bin/pip install -e .
 ```
 
@@ -119,7 +117,6 @@ journalctl -u merkelapp -n 20        # her står lenken med nøkkelen
 ### Oppdatere
 
 ```sh
-cd ~/dev/etikettor && git pull
 cd ~/dev/merkelapp && git pull && .venv/bin/pip install -e .
 sudo systemctl restart merkelapp
 ```

@@ -1,7 +1,7 @@
 """SVG -> black/white print image at 180 dpi, with resvg (pure library, no Qt, no Cairo).
 
 The SVG of a label uses millimetres as user units: viewBox="0 0 <length> <tape width>". The image covers the whole
-tape width (like etikettor's render), so the raster driver takes the printable band from the right rows.
+tape width, so the raster driver takes the printable band from the right rows.
 """
 from __future__ import annotations
 
@@ -24,9 +24,8 @@ class RenderError(ValueError):
 
 @lru_cache(maxsize=1)
 def bundled_fonts() -> tuple[str, ...]:
-    """Fonts shipped with etikettor (monochrome Noto Emoji for symbols)."""
-    import etikettor
-    d = Path(etikettor.__file__).resolve().parent / "fonts"
+    """Fonts shipped with Merkelapp (monochrome Noto Emoji for symbols)."""
+    d = Path(__file__).resolve().parent / "fonts"
     return tuple(str(p) for p in d.glob("*.ttf"))
 
 
@@ -45,7 +44,7 @@ def system_font_files(svg: str) -> tuple[list[str], list[str]]:
 
     The files are passed to resvg, so print uses the same file as fc-match (and /api/font for the screen). A family
     that is missing (e.g. turned off in a font manager like FontBase) falls back to another font: the check says so."""
-    from etikettor.render import fc_match
+    from .ptouch.fonts import fc_match
     from . import gfonts
     files, missing = [], []
     bundled = {Path(f).stem.lower() for f in bundled_fonts()}
