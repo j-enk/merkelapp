@@ -60,8 +60,8 @@ USB-tilgang: `sudo cp packaging/60-merkelapp-ptouch.rules /etc/udev/rules.d/ && 
 ## Raspberry Pi (skriveren på nettet)
 
 Serveren trenger ikke skrivebord. Med skriveren koblet til en Raspberry Pi kan alle i hjemmenettet bruke Merkelapp
-fra nettleseren, også på mobilen. Pi-en kan samtidig dele gamle USB-skrivere som nettverksskrivere (CUPS/AirPrint).
-Trinn for trinn: **[docs/raspberry-pi.md](docs/raspberry-pi.md)**.
+fra nettleseren, også på mobilen. Trinn for trinn:
+**[docs/raspberry-pi.md](docs/raspberry-pi.md)**, med en valgfri ekstradel om å dele en vanlig skriver via CUPS.
 
 Kort fortalt: `--host 0.0.0.0` gjør serveren tilgjengelig på nettet. Da krever den en tilgangsnøkkel, og ved oppstart
 skriver den ut en lenke `http://<pi>:8765/?token=…`. Åpne lenken én gang på hver enhet. USB-tilgang uten innlogget
