@@ -12,6 +12,21 @@ Made for the PT-P700/P750W class and all TZe widths from 3.5 to 24 mm. ("Merkela
 
 > The user interface is in Norwegian (bokmål) for now.
 
+![Main view: a row of three labels, and a label with text and a QR code on yellow tape](docs/images/hovedvisning.png)
+
+<details>
+<summary>More screenshots</summary>
+
+**Many labels** from a list, Excel, CSV or a number series:
+
+![The dialog for many labels with a table and six filled-in labels](docs/images/flere-etiketter.png)
+
+**Print preview**, exactly as it is printed:
+
+![Preview of three labels with cut marks](docs/images/forhandsvisning.png)
+
+</details>
+
 ## Features
 
 - **The label is an SVG document.** The browser shows and edits it, and the server prints the very same SVG. The
@@ -31,6 +46,9 @@ Made for the PT-P700/P750W class and all TZe widths from 3.5 to 24 mm. ("Merkela
   icons in total. They are bundled, so no internet is needed. Emoji have their own tab.
 - **Several labels in a row:** ✂ between two labels means a cut there, 🔗 means they stay joined. The whole row goes
   to the printer as one job.
+- **Many labels at once:** paste a list or cells from Excel, open a CSV file, or make a number series (1–24, A1–D6).
+  Write fields such as `{navn}` and `{hylle}` on the label and they are filled in from the columns, in QR codes and
+  barcodes too. `{nr}` counts the labels.
 - **Fonts:** every font installed on the machine the server runs on, plus fonts from Google Fonts. Add Google fonts
   with «Flere fonter …» (in the font list or the right-click menu). They are stored in
   `~/.local/share/merkelapp/fonts`, and both screen and print use them right away.
@@ -85,7 +103,7 @@ gives USB access without a logged-in user (group `plugdev`).
 | `merkelapp/convert.py` | `.lbx` → Merkelapp document (the document format is described here) |
 | `merkelapp/gfonts.py` | Google Fonts: catalogue, download, font files for screen and print |
 | `merkelapp/icons/` | the icon collections (packed by `tools/build_icons.py`, with their licences) and the search |
-| `merkelapp/web/` | the web app: Preact + htm without a build step; `js/doc.js` is the model, layout and SVG |
+| `merkelapp/web/` | the web app: Preact + htm without a build step; `js/doc.js` is the model, layout and SVG, `js/bulk.js` makes many labels from a list |
 
 ## Licence
 

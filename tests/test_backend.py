@@ -70,6 +70,13 @@ class RasterTest(unittest.TestCase):
         self.assertTrue(data.endswith(b"\x1a"))
 
 
+    def test_long_jobs_get_time_to_print(self):
+        from merkelapp.ptouch.usbprint import write_seconds
+        label = Image.new("1", (354, 85), 1)                             # 50 mm
+        self.assertLess(write_seconds([label], 1), 60)
+        self.assertGreater(write_seconds([label] * 100, 1), 5000 / 20)   # 5 m at 20 mm/s
+
+
 class CheckTest(unittest.TestCase):
     def test_readable_qr_is_ok(self):
         svg = label_svg(30, 24, qr_body("https://example.org", 4, 3, 18))

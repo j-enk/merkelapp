@@ -267,6 +267,97 @@ class BrowserTest(unittest.TestCase):
             self.assertEqual(len(srv.state["jobs"][0]["images"]), 2)
             self.assertFalse(p.is_visible(".modal.preview"))
 
+    # ---- many labels from a list, a table or a series
+
+    def test_list_becomes_labels_and_prints(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.keyboard.type("Krydder")
+            p.click("text=Flere etiketter …")
+            self.assertTrue(p.is_disabled(".bulk button.primary"))
+            p.fill(".bulk textarea", "Salt, grovt\n\nPepper\n  Kanel ")
+            self.assertIn("Lag 3 etiketter", p.inner_text(".bulk button.primary"))
+            p.click(".bulk button.primary")
+            self.assertEqual(self.texts(p), [["Salt, grovt"], ["Pepper"], ["Kanel"]])
+            self.assertEqual(self.doc(p)["cuts"], [True, True])
+            length = sum(p.evaluate("import('/static/js/doc.js').then(D => JSON.parse(localStorage.getItem('merkelapp.draft')).segments.map(D.segLength))"))
+            self.assertEqual(p.inner_text(".tape-use b"), f"{round(length / 10)} cm" if length >= 95 else f"{length / 10:.1f} cm".replace(".", ","))
+            p.click("button.primary")
+            p.wait_for_selector(".toast.ok >> text=skrevet ut")
+            self.assertEqual(len(srv.state["jobs"][0]["images"]), 3)
+            p.keyboard.press("Control+z")
+            self.assertEqual(self.texts(p), [["Krydder"]])
+
+    def test_csv_fills_fields_in_text_and_qr(self):
+        with Server(tape=24) as srv:
+            p = self.open(srv)
+            p.keyboard.type("{Navn}")
+            p.keyboard.press("Enter")
+            p.keyboard.type("Hylle {hylle} nr {nr}")
+            p.click("text=QR-kode")
+            p.fill(".inspector input.grow", "https://x.no/{hylle}")
+            p.click(".add-seg")
+            p.keyboard.type("Sist")
+            p.click(".thumb >> nth=0")
+            p.click("text=Flere etiketter …")
+            path = Path(srv.tmp.name) / "liste.csv"
+            path.write_bytes('hylle;navn\r\nA1;"Bolter; små"\r\nB2;Skruer på lager med langt navn\r\n'.encode("cp1252"))   # as Excel saves it
+            p.set_input_files(".bulk input[type=file]", str(path))
+            p.wait_for_selector(".bulk button.primary:enabled >> text=Lag 2 etiketter")
+            self.assertEqual(p.locator(".bulk-msg").count(), 0)
+            p.click(".bulk button.primary")
+            self.assertEqual(self.texts(p), [["Bolter; små\nHylle A1 nr 1", "https://x.no/A1"],
+                                             ["Skruer på lager med langt navn\nHylle B2 nr 2", "https://x.no/B2"], ["Sist"]])
+            self.assertEqual(self.doc(p)["cuts"], [True, True])
+            p.wait_for_selector(".checksum.ok")                         # the codes can be read
+            for s in self.doc(p)["segments"][:2]:                       # the QR code moved along with the text
+                t, q = s["items"]
+                self.assertGreater(q["x"], t["x"] + t["w"])
+
+    def test_series_and_limits(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.click("text=Flere etiketter …")
+            p.click(".bulk >> text=Nummerserie")
+            p.fill("[name=before]", "Kabel ")
+            p.fill("[name=from]", "08")
+            p.fill("[name=to]", "11")
+            p.keyboard.press("Control+Enter")                           # makes the labels, does not print
+            self.assertEqual(self.texts(p), [["Kabel 08"], ["Kabel 09"], ["Kabel 10"], ["Kabel 11"]])
+            self.assertEqual(srv.state["jobs"], [])
+            p.click("text=Flere etiketter …")
+            p.fill(".bulk textarea", "\n".join(f"L{i}" for i in range(101)))
+            self.assertIn("Høyst 100", p.inner_text(".bulk-msg.error"))
+            self.assertTrue(p.is_disabled(".bulk button.primary"))
+            p.keyboard.press("Escape")
+            self.assertEqual(p.locator(".bulk").count(), 0)
+
+    def test_bulk_functions(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            js = lambda body, arg=None: p.evaluate("a => import('/static/js/bulk.js').then(B => { %s })" % body, arg)  # noqa: E731
+            ser = "try { return B.series(...a).map(r => r[0]); } catch (e) { return e.message; }"
+            self.assertEqual(js(ser, ["A1", "B3"]), ["A1", "A2", "A3", "B1", "B2", "B3"])
+            self.assertEqual(js(ser, ["3", "1"]), ["3", "2", "1"])
+            self.assertEqual(js(ser, ["a", "c", "", "-x"]), ["a-x", "b-x", "c-x"])
+            for bad in (["1", "101"], ["A", "3"], ["", "5"], ["A1", "Z9"], ["1", "999999999"]):
+                self.assertIsInstance(js(ser, bad), str, bad)
+            table = "return B.parseTable(a, B.detectDelimiter(a))"
+            self.assertEqual(js(table, 'A\t"to\nlinjer"\tsa ""hei""\r\nB\t\tC\r\n'), [["A", "to\nlinjer", 'sa ""hei""'], ["B", "", "C"]])
+            self.assertEqual(js(table, "Salt; grovt\nPepper"), [["Salt; grovt"], ["Pepper"]])
+            self.assertEqual(js("return B.parseTable(a, ',')", '"1,5 ""tommer""",x'), [['1,5 "tommer"', "x"]])
+            fill = """return import('/static/js/doc.js').then(D => { const s = D.newSegment(12); s.items[0].text = a.text;
+                      s.items[0].runs = a.runs; const r = B.makeLabels(s, 12, a.rows, a.header);
+                      return { texts: r.segments.map(x => x.items[0].text), runs: r.segments[0].items[0].runs || null, missing: r.missing }; })"""
+            r = js(fill, {"text": "{navn}: {antall}", "runs": [{"text": "{navn}", "bold": True}, {"text": ": {antall}"}],
+                          "rows": [["Mutter", "4"], ["{antall}", ""]], "header": None})
+            self.assertEqual(r["texts"], ["Mutter: 4", "{antall}: "])   # values are not filled in again
+            self.assertEqual(r["runs"], [{"text": "Mutter", "bold": True}, {"text": ": 4"}])
+            r = js(fill, {"text": "{navn} {pris}", "runs": None, "rows": [["x"]], "header": ["Navn"]})
+            self.assertEqual((r["texts"], r["missing"]), (["x {pris}"], ["pris"]))
+            r = js(fill, {"text": "Fast", "runs": None, "rows": [["Jul", "Pynt"]], "header": None})
+            self.assertEqual(r["texts"], ["Jul\nPynt"])
+
     def test_google_font(self):
         undo = fake_google_fonts()
         try:

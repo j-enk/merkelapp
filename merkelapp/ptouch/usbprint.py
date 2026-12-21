@@ -126,6 +126,13 @@ def job_bytes_pages(labels: Sequence[Label], copies: int = 1, auto_cut: bool = T
     return bytes(out)
 
 
+def write_seconds(images: Sequence[Optional[Image.Image]], copies: int) -> float:
+    """How long sending may take. The printer takes the data as it prints (20-30 mm/s) and stops to cut, so a long row
+    needs far more than the 30 s that are enough for a single label."""
+    mm = sum(i.width for i in images if i is not None) / 180 * 25.4 * copies
+    return 30 + mm / 10 + 3 * len(images) * copies
+
+
 def print_label(label: Label, copies: int = 1, auto_cut: bool = True, chain: bool = False, mirror: bool = False,
                 queue: Optional[str] = None, timeout: float = 60.0,
                 progress: Optional[Callable[[str], None]] = None) -> str:
@@ -159,7 +166,7 @@ def print_labels(labels: Sequence[Label], copies: int = 1, auto_cut: bool = True
         say(f"Printing on {st.model} ({tape_name(st.tape_mm)} mm) …")
         total = len(labels) * max(1, int(copies))
         p.write(job_bytes_pages(labels, copies, auto_cut, chain, mirror, st.media_type_code, images=images),
-                timeout=30)
+                timeout=write_seconds(images or [], max(1, int(copies))))
         done, deadline = 0, time.monotonic() + timeout + 5 * total
         while time.monotonic() < deadline:
             r = p.read_status(timeout=deadline - time.monotonic())
