@@ -283,7 +283,7 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
         <div class="band" style=${{ top: t.margin * z + 'px', height: t.printable * z + 'px' }}></div>
         <svg class="overlay" viewBox=${`0 0 ${L} ${W}`} preserveAspectRatio="none">
           ${seg.items.map(it => html`
-            <rect key=${it.id} class=${'hit ' + it.type + (it.id === sel ? ' sel' : '')} x=${it.x} y=${it.y} width=${it.w} height=${it.h}
+            <rect key=${it.id} class=${'hit hit-' + it.type + (it.id === sel ? ' sel' : '')} x=${it.x} y=${it.y} width=${it.w} height=${it.h}
               onPointerDown=${e => startDrag(e, it, null)}
               onDblClick=${e => { e.stopPropagation(); if (it.type === 'text') { clickAt.current = [e.clientX, e.clientY]; onEdit(it.id); } }}
               onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); if (editing && editing !== it.id) onEdit(null); onSelect(it.id); onMenu(it.id, e.clientX, e.clientY, null); }}/>`)}

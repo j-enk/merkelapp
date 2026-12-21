@@ -111,7 +111,7 @@ input[type=number] { width: 70px; }
 .overlay { overflow: visible; }
 .hit { fill: transparent; stroke: transparent; cursor: move; vector-effect: non-scaling-stroke; }
 .hit:hover { stroke: rgba(31,111,235,.55); stroke-width: 1; stroke-dasharray: 3 3; }
-.hit.frame { fill: none; pointer-events: stroke; stroke-width: 8; }
+.hit.hit-frame { fill: none; pointer-events: stroke; stroke-width: 8; }
 .hit.sel { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: none; }
 .handle { fill: white; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .h-tl, .h-br { cursor: nwse-resize; } .h-tr, .h-bl { cursor: nesw-resize; } .h-t, .h-b { cursor: ns-resize; } .h-l, .h-r { cursor: ew-resize; }

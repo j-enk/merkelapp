@@ -63,6 +63,14 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
     app.state.printer = printer or PrinterService()
     app.state.token = token
 
+    # ---- the web app's own files: always ask whether they changed (an update shows after a reload)
+    @app.middleware("http")
+    async def fresh_static(request: Request, call_next):
+        resp = await call_next(request)
+        if request.url.path.startswith("/static/") and "vendor" not in request.url.path:
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
     # ---- access: on the network a token is needed (?token=… once, then a cookie)
     @app.middleware("http")
     async def guard(request: Request, call_next):

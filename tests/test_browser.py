@@ -73,7 +73,7 @@ class BrowserTest(unittest.TestCase):
             p = self.open(srv)
             p.keyboard.type("Hei")
             p.keyboard.press("Escape")
-            p.click(".hit.text")                                        # select, then Delete removes it
+            p.click(".hit.hit-text")                                        # select, then Delete removes it
             p.keyboard.press("Delete")
             self.assertEqual(self.texts(p), [[]])
             p.keyboard.press("Control+z")
@@ -130,7 +130,7 @@ class BrowserTest(unittest.TestCase):
             p.click(".inline", button="right", position={"x": 5, "y": 10})
             # a right click may move the caret; select again and use the menu
             p.keyboard.press("Escape")
-            p.click(".hit.text", button="right")
+            p.click(".hit.hit-text", button="right")
             p.wait_for_selector(".ctx")
             self.assertIn("Hele teksten", p.inner_text(".ctx"))
             p.select_option(".ctx-font", "Liberation Serif")
@@ -217,6 +217,13 @@ class BrowserTest(unittest.TestCase):
             icon = items[1]
             self.assertEqual((icon["type"], icon["stroke"], icon["ref"]), ("icon", True, "lucide:lock"))
             self.assertEqual([n[0] for n in icon["nodes"]], ["rect", "path"])
+            p.keyboard.press("Escape")
+            p.click(".hit.hit-icon")
+            box = p.locator(".hit.hit-icon").bounding_box()            # the selection frame fits the icon
+            self.assertAlmostEqual(box["width"], box["height"], delta=2)
+            hs = p.locator(".handle").all()
+            xs = [h.bounding_box()["x"] for h in hs]
+            self.assertAlmostEqual(box["width"], max(xs) - min(xs), delta=3)
             p.wait_for_selector(".checksum.ok")                         # nothing outside the tape
             p.keyboard.press("Escape")
             p.evaluate("t => navigator.clipboard.writeText(t)", "mdi:home")
