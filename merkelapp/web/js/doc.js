@@ -317,6 +317,8 @@ export function isEmpty(seg) {
 // ---------------------------------------------------------------- SVG
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// only embedded pictures: a document from elsewhere must not add markup, load addresses or point to files
+const safeSrc = s => (typeof s === 'string' && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(s) ? s : null);
 const n = v => (Math.round(v * 1000) / 1000).toString();
 
 // top of the text block inside the element's box (vertical alignment)
@@ -457,7 +459,7 @@ function itemSvg(it, ink) {
     }
     case 'qr': return qrSvg(it, ink);
     case 'barcode': return barcodeSvg(it, ink);
-    case 'image': return it.src ? `<image href="${it.src}" x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}"` +
+    case 'image': return safeSrc(it.src) ? `<image href="${safeSrc(it.src)}" x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}"` +
       ` height="${n(it.h)}" preserveAspectRatio="none" image-rendering="pixelated"/>` : placeholder(it, 'bilde');
     case 'frame': {
       const s = it.stroke;

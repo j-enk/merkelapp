@@ -18,6 +18,8 @@ from merkelapp import barcodes, checks, rasterize, store  # noqa: E402
 from merkelapp.server import create_app  # noqa: E402
 from merkelapp.tapes import tape_info  # noqa: E402
 
+LOCAL = {"Host": "127.0.0.1:8765"}
+
 
 def label_svg(length, tape, body):
     w = tape_info(tape)["width"]
@@ -155,7 +157,7 @@ class StoreTest(unittest.TestCase):
 class ApiTest(unittest.TestCase):
     def setUp(self):
         self.printer, self.state = fake_printer(tape=12)
-        self.client = TestClient(create_app(printer=self.printer, start_polling=False))
+        self.client = TestClient(create_app(printer=self.printer, start_polling=False), headers=LOCAL)
 
     def test_info_fonts_barcode_render(self):
         c = self.client
@@ -222,7 +224,7 @@ class ApiTest(unittest.TestCase):
         r = c.get("/?token=secret", follow_redirects=False)
         self.assertEqual(r.status_code, 307)
         self.assertEqual(c.get("/api/info").status_code, 200)            # cookie set
-        local = TestClient(app)                                             # this computer: no token
+        local = TestClient(app, headers=LOCAL)                                             # this computer: no token
         self.assertEqual(local.get("/api/info").status_code, 200)
 
 

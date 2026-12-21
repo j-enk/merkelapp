@@ -5,17 +5,24 @@ tape width, so the raster driver takes the printable band from the right rows.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import io
 import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Sequence
+from xml.etree import ElementTree as ET
 
 from PIL import Image
 
 from .tapes import mm_to_px, tape_info
 
 THRESHOLD = 128
+MAX_LENGTH = 2000.0             # mm, one label (the app allows 1000 as fixed length)
+MAX_ROW = 10000.0               # mm, all labels of a print job
+MAX_SEGMENTS = 500
+MAX_IMAGE_PIXELS = 25_000_000   # a picture inside a label
 
 
 class RenderError(ValueError):
@@ -68,7 +75,41 @@ def svg_length(svg: str) -> float:
     m = re.search(r'viewBox\s*=\s*"\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)', svg)
     if not m:
         raise RenderError("SVG without viewBox")
-    return float(m.group(1))
+    length = float(m.group(1))
+    if length > MAX_LENGTH:
+        raise RenderError(f"Etiketten er for lang ({length:.0f} mm, høyst {MAX_LENGTH:.0f} mm).")
+    return length
+
+
+def check_svg(svg: str) -> None:
+    """Refuse SVG that points outside itself: resvg would read picture files from this computer's disk.
+
+    Allowed links are #ids in the same SVG and pictures embedded as base64 (PNG, JPEG, GIF, WebP). A DOCTYPE is
+    refused because entities could hide a link from this check."""
+    if "<!DOCTYPE" in svg.upper():
+        raise RenderError("SVG with DOCTYPE is not allowed")
+    try:
+        root = ET.fromstring(svg)
+    except (ET.ParseError, ValueError) as e:
+        raise RenderError(f"SVG could not be read: {e}") from e
+    for el in root.iter():
+        for name, value in el.attrib.items():
+            if name.rsplit("}", 1)[-1].lower() == "href" and not value.startswith("#"):
+                _check_embedded_image(value)
+
+
+def _check_embedded_image(href: str) -> None:
+    m = re.match(r"data:image/(png|jpeg|gif|webp);base64,", href)
+    if not m:
+        raise RenderError("Bilder må ligge inne i etiketten (PNG, JPEG, GIF eller WebP).")
+    try:
+        with Image.open(io.BytesIO(base64.b64decode(href[m.end():])),
+                        formats=("PNG", "JPEG", "GIF", "WEBP")) as img:         # reads the header only
+            w, h = img.size
+    except (binascii.Error, OSError, ValueError, Image.DecompressionBombError) as e:
+        raise RenderError("Bildet kan ikke leses.") from e
+    if w * h > MAX_IMAGE_PIXELS:
+        raise RenderError("Bildet er for stort.")
 
 
 def render_svg(svg: str, tape: int, mode: str = "1") -> Image.Image:
@@ -76,6 +117,7 @@ def render_svg(svg: str, tape: int, mode: str = "1") -> Image.Image:
     import resvg_py
     info = tape_info(tape)
     length = svg_length(svg)
+    check_svg(svg)
     w, h = mm_to_px(length), info["height_px"]
     try:
         png = resvg_py.svg_to_bytes(svg_string=svg, width=w, height=h, background="#ffffff",
@@ -107,6 +149,8 @@ def pieces(svgs: Sequence[str], cuts: Sequence[bool], tape: int) -> list[Image.I
     """Printed pieces of a row: segments between two cuts joined. cuts[i] = cut between segment i and i+1."""
     if not svgs:
         raise RenderError("Nothing to print")
+    if len(svgs) > MAX_SEGMENTS or sum(svg_length(s) for s in svgs) > MAX_ROW:
+        raise RenderError(f"For mye i én jobb (høyst {MAX_SEGMENTS} etiketter og {MAX_ROW / 1000:.0f} meter).")
     imgs = [render_svg(s, tape) for s in svgs]
     out, group = [], [imgs[0]]
     for i in range(1, len(imgs)):

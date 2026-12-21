@@ -25,8 +25,19 @@ def data_dir() -> Path:
     return Path(base)
 
 
+def private_data_dir() -> Path:
+    """The data folder, readable by this user only (history can hold WiFi passwords, and the token lives here)."""
+    d = data_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    try:
+        d.chmod(0o700)
+    except OSError:                 # e.g. a mounted folder owned by someone else
+        pass
+    return d
+
+
 def _dir(name: str) -> Path:
-    d = data_dir() / name
+    d = private_data_dir() / name
     d.mkdir(parents=True, exist_ok=True)
     return d
 

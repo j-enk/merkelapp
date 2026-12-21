@@ -180,8 +180,14 @@ def _text_escape(s: str) -> str:
 
 # --------------------------------------------------------------------------- Laden
 
+MAX_UNPACKED = 64 * 1024 * 1024         # bytes, all files in the .lbx
+MAX_IMAGE_PIXELS = 25_000_000
+
+
 def load(path: str | os.PathLike) -> Label:
     with zipfile.ZipFile(path) as zf:
+        if sum(i.file_size for i in zf.infolist()) > MAX_UNPACKED:      # zip bomb
+            raise ValueError("filen er for stor")
         names = set(zf.namelist())
         root = ET.fromstring(zf.read("label.xml"))
         prop = ET.fromstring(zf.read("prop.xml")) if "prop.xml" in names else None
@@ -501,6 +507,8 @@ def bmp_to_image(data: bytes) -> Image.Image:
                 img = Image.frombuffer("RGBA", (w, ah), raw, "raw", "BGRA", w * 4, -1 if h > 0 else 1)
                 return img.copy()
     img = Image.open(io.BytesIO(data))
+    if img.width * img.height > MAX_IMAGE_PIXELS:
+        raise ValueError("bildet er for stort")
     img.load()
     return img.convert("RGBA")
 
