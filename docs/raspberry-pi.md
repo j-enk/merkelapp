@@ -1,5 +1,7 @@
 # Merkelapp på Raspberry Pi
 
+*[English](raspberry-pi.en.md)*
+
 Med denne veiledningen får du en Raspberry Pi som står ved siden av etikettskriveren. Merkelapp brukes fra nettleseren
 på PC, mobil eller nettbrett i hjemmenettet, og ingen andre maskiner trenger å installere noe.
 

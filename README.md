@@ -1,6 +1,15 @@
 # Merkelapp
 
-Lag og skriv ut etiketter på Brother P-touch (PT-P700/P750W-klassen, alle TZe-bredder 3,5–24 mm) fra nettleseren.
+*[English](README.en.md)*
+
+**Merkelapp er en etikettmaker for Brother P-touch-skrivere som du bruker i nettleseren.** Du skriver rett på
+etiketten, legger til QR-koder, strekkoder, ikoner og bilder, og trykker «Skriv ut». Merkelapp snakker direkte med
+skriveren over USB, så du trenger verken P-touch Editor, drivere eller CUPS. Den kjører på din egen PC eller på en
+Raspberry Pi, slik at alle i huset kan skrive ut etiketter fra mobilen.
+
+Laget for PT-P700/P750W-klassen og alle TZe-bredder fra 3,5 til 24 mm.
+
+## Funksjoner
 
 - **Etiketten er et SVG-dokument.** Nettleseren viser og redigerer det, og serveren skriver ut det samme SVG-et.
   Serveren renderer med [resvg](https://github.com/linebender/resvg) til et svart/hvitt-bilde i 180 dpi og sender det
@@ -78,5 +87,4 @@ bruker gir `packaging/60-merkelapp-ptouch.rules` (gruppen `plugdev`).
 
 GPL-3.0-or-later, se [LICENSE](LICENSE). Skrivermotoren kommer fra Etikettor (GPL-3). Ikonene har egne lisenser
 (Pictogrammers Free License for Material Design Icons, ISC for Lucide, MIT for Tabler, se
-`merkelapp/icons/LICENSE-*`). Noto Emoji har
-SIL Open Font License (`merkelapp/fonts/OFL.txt`).
+`merkelapp/icons/LICENSE-*`). Noto Emoji har SIL Open Font License (`merkelapp/fonts/OFL.txt`).
