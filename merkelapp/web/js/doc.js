@@ -91,6 +91,7 @@ export function newItem(type, tape, seg, props = {}) {
   if (type === 'text') Object.assign(base, { text: 'Tekst', font: 'Liberation Sans', size: 12, bold: false,
     italic: false, underline: false, align: 'left', valign: 'middle', autoSize: true, autoWidth: true });
   if (type === 'symbol') Object.assign(base, { char: '⭐' });
+  if (type === 'icon') Object.assign(base, { ref: '', nodes: [], stroke: false, weight: 2 });
   if (type === 'qr') Object.assign(base, { data: 'https://' });
   if (type === 'barcode') Object.assign(base, { data: '12345678', showText: true, module: 2 });
   if (type === 'image') Object.assign(base, { src: '', orig: '', threshold: 128, dither: false, ratio: 1 });
@@ -238,6 +239,7 @@ function wantedWidth(it, tape) {
     return c.modules ? c.modules.length * (it.module || 2) * DOT : Math.max(it.w, 20);
   }
   if (it.type === 'image') return it.h * (it.ratio || 1);
+  if (it.type === 'icon') return it.h;
   return null;
 }
 
@@ -392,8 +394,24 @@ function placeholder(it, mark) {
     ` font-size="3" text-anchor="middle" fill="#c33" font-family="Liberation Sans">${mark}</text>`;
 }
 
+// vector icons (24×24 nodes from the collections); only drawing elements and geometry attributes are written
+const ICON_TAGS = new Set(['path', 'circle', 'rect', 'line', 'ellipse', 'polyline', 'polygon']);
+const ICON_ATTRS = new Set(['d', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width', 'height', 'x1', 'y1', 'x2', 'y2', 'points']);
+export function iconBody(nodes, stroke, ink, weight = 2) {
+  const body = (nodes || []).filter(([t]) => ICON_TAGS.has(t))
+    .map(([t, a]) => `<${t} ${Object.entries(a || {}).filter(([k]) => ICON_ATTRS.has(k)).map(([k, v]) => `${k}="${esc(v)}"`).join(' ')}/>`).join('');
+  const paint = stroke ? `fill="none" stroke="${ink}" stroke-width="${n(weight)}" stroke-linecap="round" stroke-linejoin="round"` : `fill="${ink}"`;
+  return `<g ${paint}>${body}</g>`;
+}
+function iconSvg(it, ink) {
+  if (!it.nodes?.length) return placeholder(it, 'ikon');
+  return `<svg x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" viewBox="0 0 24 24" overflow="visible">` +
+    `${iconBody(it.nodes, it.stroke, ink, it.weight)}</svg>`;
+}
+
 function itemSvg(it, ink) {
   switch (it.type) {
+    case 'icon': return iconSvg(it, ink);
     case 'text': return textSvg(it, ink);
     case 'symbol': {
       const fs = symbolSize(it) * PT;

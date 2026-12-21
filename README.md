@@ -11,7 +11,13 @@ Lag og skriv ut etiketter på Brother P-touch (PT-P700/P750W-klassen, alle TZe-b
   fra bildet (zxing-cpp). Kontrollen ser også på modulstørrelse i punkter, luft rundt koder, liten tekst og innhold
   utenfor utskriftsområdet.
 - **Redigering:** skriv rett på etiketten, flytt elementer og dra i håndtakene. Du kan legge til tekst, QR-kode,
-  strekkode (Code 128), bilde (terskel eller raster), symbol og ramme. Ctrl+Z angrer.
+  strekkode (Code 128), bilde (terskel eller raster), ikon og ramme. Ctrl+Z angrer.
+- **Formatering som i PowerPoint:** marker noen bokstaver og trykk Ctrl+B/I/U, eller høyreklikk på markeringen eller
+  på elementet. Menyen har font, størrelse, fet/kursiv/understreket, vannrett og loddrett justering, dupliser og fjern.
+  Uten markering gjelder valget hele teksten.
+- **Ikoner:** Material Design Icons (de samme som Home Assistant bruker, `mdi:…`), Tabler og Lucide, til sammen
+  rundt 16 000 vektorikoner. Ikonene følger med, så det trengs ikke nett. Søket forstår norske ord som «stikkontakt»,
+  «lys» og «ruter». Emoji finnes fortsatt i egen fane.
 - **Flere etiketter i rekke:** ✂ mellom to etiketter betyr at det klippes der, 🔗 betyr at de henger sammen. Hele
   raden går til skriveren som én jobb.
 - **Historikk og maler:** alt du skriver ut lagres og kan åpnes og skrives ut igjen. Gamle P-touch-filer (`.lbx`) kan
@@ -71,4 +77,5 @@ for 64-bits Raspberry Pi OS.
 | `merkelapp/barcodes.py` | QR- og Code 128-moduler (samme koder på skjerm og papir) |
 | `merkelapp/store.py` | historikk og maler (`~/.local/share/merkelapp`) |
 | `merkelapp/convert.py` | `.lbx` / etikettor → Merkelapp-dokument (dokumentformatet er beskrevet her) |
+| `merkelapp/icons/` | ikonsamlingene (pakket av `tools/build_icons.py`, med lisensene) og søket |
 | `merkelapp/web/` | nettappen: Preact + htm uten byggesteg; `js/doc.js` er modellen, layout og SVG |

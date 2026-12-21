@@ -28,4 +28,4 @@ merkelapp = "merkelapp.__main__:main"
 include = ["merkelapp*"]
 
 [tool.setuptools.package-data]
-merkelapp = ["web/*", "web/**/*"]
+merkelapp = ["web/*", "web/**/*", "icons/*"]

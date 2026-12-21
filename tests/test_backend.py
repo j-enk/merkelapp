@@ -90,6 +90,26 @@ class CheckTest(unittest.TestCase):
             barcodes.code128("")
 
 
+class IconTest(unittest.TestCase):
+    def test_collections_and_norwegian_search(self):
+        from merkelapp import icons
+        names = {x["name"]: x["count"] for x in icons.sets()}
+        self.assertGreater(names["mdi"], 7000)
+        self.assertGreater(names["tabler"], 5000)
+        self.assertGreater(names["lucide"], 2000)
+        self.assertIn("mdi:power-socket", [i["ref"] for i in icons.search("stikkontakt")[:5]])
+        self.assertEqual(icons.search("mdi:home")[0]["ref"], "mdi:home")
+        self.assertTrue(icons.search("", "lucide")[0]["stroke"])
+
+    def test_icon_prints_as_vector(self):
+        from merkelapp import icons
+        home = icons.get("mdi:home")
+        body = "".join(f'<path d="{a["d"]}"/>' for _t, a in home["nodes"])
+        svg = label_svg(20, 12, f'<svg x="2" y="1.5" width="9" height="9" viewBox="0 0 24 24"><g fill="#000">{body}</g></svg>')
+        img = rasterize.render_svg(svg, 12)
+        self.assertLess(img.crop((14, 10, 78, 74)).convert("L").getextrema()[0], 128)
+
+
 class StoreTest(unittest.TestCase):
     def test_history_dedupes_and_searches(self):
         doc = {"tape": 12, "segments": [{"length": None, "items": [{"type": "text", "text": "Kabel A"}]}], "cuts": []}
@@ -131,6 +151,8 @@ class ApiTest(unittest.TestCase):
         png = c.post("/api/render", json={"tape": 12, "svg": label_svg(20, 12, "")})
         self.assertEqual(Image.open(io.BytesIO(png.content)).size, (142, 84))
         self.assertTrue(c.get("/api/symbols", params={"q": "plug"}).json())
+        self.assertEqual(c.get("/api/icons", params={"q": "wifi", "set": "mdi"}).json()[0]["ref"], "mdi:wifi")
+        self.assertEqual(len(c.get("/api/icons/sets").json()), 4)
         self.assertEqual(c.get("/").status_code, 200)
         self.assertEqual(c.get("/static/js/app.js").status_code, 200)
 

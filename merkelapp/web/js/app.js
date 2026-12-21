@@ -27,7 +27,7 @@ const LS = {
   set(k, v) { try { localStorage.setItem('merkelapp.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
 
-const TYPE_NAMES = { text: 'Tekst', symbol: 'Symbol', qr: 'QR-kode', barcode: 'Strekkode', image: 'Bilde', frame: 'Ramme' };
+const TYPE_NAMES = { text: 'Tekst', symbol: 'Symbol', icon: 'Ikon', qr: 'QR-kode', barcode: 'Strekkode', image: 'Bilde', frame: 'Ramme' };
 const fmtTime = t => new Date(t * 1000).toLocaleString('nb-NO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 // ---------------------------------------------------------------- small pieces
@@ -40,6 +40,7 @@ function Icon({ name }) {
   const P = {
     text: 'M5 6h14M12 6v13M9 19h6', qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2', barcode: 'M4 5v14M7 5v14M9 5v14M12 5v14M15 5v14M17 5v14M20 5v14',
     image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01', symbol: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6-5.3-3-5.3 3 1.2-6L3.4 9.3l6-.7z',
+    icon: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6-5.3-3-5.3 3 1.2-6L3.4 9.3l6-.7z',
     frame: 'M4 6h16v12H4z', undo: 'M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3', redo: 'M15 14l5-5-5-5M20 9H9a5 5 0 000 10h3',
     plus: 'M12 5v14M5 12h14', trash: 'M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', print: 'M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z',
     menu: 'M4 7h16M4 12h16M4 17h16', search: 'M11 18a7 7 0 110-14 7 7 0 010 14zM20 20l-4-4', scissors: 'M6 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12',
@@ -293,7 +294,7 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
 
 function handlesFor(it) {
   if (it.type === 'barcode') return ['t', 'b', 'l', 'r'];
-  if (it.type === 'qr' || it.type === 'symbol') return ['tl', 'tr', 'br', 'bl'];
+  if (it.type === 'qr' || it.type === 'symbol' || it.type === 'icon') return ['tl', 'tr', 'br', 'bl'];
   if (it.type === 'text') return ['tl', 'tr', 'br', 'bl'];
   return HANDLES;
 }
@@ -317,7 +318,7 @@ function resize(o, orig, h, dx, dy) {
     if (orig.runs) { o.runs = D.clone(orig.runs); D.scaleSizes(o, k); }
     o.h = orig.h * k; o.y = h.includes('t') ? orig.y + orig.h - o.h : orig.y;
     if (h.includes('l')) o.x = orig.x + orig.w - orig.w * k;
-  } else if (o.type === 'qr' || o.type === 'symbol') {
+  } else if (o.type === 'qr' || o.type === 'symbol' || o.type === 'icon') {
     const s = Math.max(2, corner ? Math.max(w, hh) : hh);
     o.h = s; o.w = s; o.y = h.includes('t') ? orig.y + orig.h - s : orig.y; o.x = h.includes('l') ? orig.x + orig.w - s : orig.x;
   } else if (o.type === 'barcode') {
@@ -388,7 +389,13 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
     <label class="check"><input type="checkbox" checked=${item.dither} onChange=${e => set(o => { o.dither = e.target.checked; })}/> Raster (foto)</label>
     <button class="btn ghost" onClick=${onReplaceImage}>Bytt bilde …</button>`;
   else if (item.type === 'symbol') body = html`
-    <span class="big-symbol">${item.char}</span><button class="btn ghost" onClick=${onSymbol}>Velg symbol …</button>`;
+    <span class="big-symbol">${item.char}</span><button class="btn ghost" onClick=${onSymbol}>Bytt …</button>`;
+  else if (item.type === 'icon') body = html`
+    <${IconPreview} nodes=${item.nodes} stroke=${item.stroke} weight=${item.weight} size=${30}/>
+    <span class="mono muted">${item.ref}</span>
+    <button class="btn ghost" onClick=${onSymbol}>Bytt …</button>
+    ${item.stroke && html`<span class="seg">${[[1.5, 'Tynn'], [2, 'Normal'], [2.75, 'Tykk']].map(([w, l]) => html`
+      <button class=${'tog' + (item.weight === w ? ' on' : '')} onClick=${() => set(o => { o.weight = w; })}>${l}</button>`)}</span>`}`;
   else if (item.type === 'frame') body = html`
     <label class="field">Strek <input type="number" min="0.1" max="3" step="0.1" value=${item.stroke}
            onInput=${e => set(o => { o.stroke = Number(e.target.value) || 0.4; }, 'stroke' + item.id)}/> mm</label>
@@ -516,15 +523,41 @@ function Library({ tab, setTab, history, templates, search, setSearch, tape, col
 
 // ---------------------------------------------------------------- symbol picker
 
+function IconPreview({ nodes, stroke, weight = 2, size = 26 }) {
+  return html`<svg class="icon-prev" width=${size} height=${size} viewBox="0 0 24 24"
+    dangerouslySetInnerHTML=${{ __html: D.iconBody(nodes, stroke, 'currentColor', weight) }}></svg>`;
+}
+
+const ICON_TABS = [['', 'Alle ikoner'], ['mdi', 'Material (Home Assistant)'], ['tabler', 'Tabler'], ['lucide', 'Lucide'],
+                   ['tabler-filled', 'Tabler fylt'], ['emoji', 'Emoji']];
+
+// onPick({type: 'icon', ref, nodes, stroke} | {type: 'symbol', char})
 function SymbolPicker({ onPick, onClose }) {
-  const [q, setQ] = useState(''), [list, setList] = useState([]);
-  useEffect(() => { const t = setTimeout(() => getJSON('/api/symbols?q=' + encodeURIComponent(q)).then(setList).catch(() => {}), 150); return () => clearTimeout(t); }, [q]);
+  const [q, setQ] = useState(''), [list, setList] = useState([]), [tab, setTab] = useState(LS.get('iconTab', ''));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setBusy(true);
+    const t = setTimeout(() => {
+      const url = tab === 'emoji' ? '/api/symbols?q=' + encodeURIComponent(q)
+        : `/api/icons?q=${encodeURIComponent(q)}&set=${tab}`;
+      getJSON(url).then(setList).catch(() => setList([])).finally(() => setBusy(false));
+    }, 160);
+    return () => clearTimeout(t);
+  }, [q, tab]);
+  const choose = k => { setTab(k); LS.set('iconTab', k); };
   return html`
     <div class="modal-bg" onPointerDown=${onClose}>
-      <div class="modal" onPointerDown=${e => e.stopPropagation()}>
-        <div class="modal-head"><b>Velg symbol</b><button class="btn icon-only" onClick=${onClose}><${Icon} name="x"/></button></div>
-        <label class="search"><${Icon} name="search"/><input autofocus placeholder="Søk (engelsk): plug, wifi, arrow, heart …" value=${q} onInput=${e => setQ(e.target.value)}/></label>
-        <div class="symbols">${list.map(s => html`<button title=${s.name} onClick=${() => onPick(s.char)}>${s.char}</button>`)}</div>
+      <div class="modal wide" onPointerDown=${e => e.stopPropagation()}>
+        <div class="modal-head"><b>Velg ikon</b><button class="btn icon-only" onClick=${onClose}><${Icon} name="x"/></button></div>
+        <div class="icon-tabs">${ICON_TABS.map(([k, l]) => html`<button class=${'chip' + (tab === k ? ' on' : '')} onClick=${() => choose(k)}>${l}</button>`)}</div>
+        <label class="search"><${Icon} name="search"/><input autofocus placeholder="Søk: stikkontakt, lys, wifi, router, mdi:home …" value=${q}
+          onInput=${e => setQ(e.target.value)} onKeyDown=${e => { if (e.key === 'Escape') onClose(); }}/></label>
+        <div class="picker-note">${busy ? 'Søker …' : q ? `${list.length}${list.length >= 240 ? '+' : ''} treff` : tab === 'emoji' ? 'Emoji' : 'Vanlige ikoner – søk for å finne flere (norsk eller engelsk)'}</div>
+        <div class="symbols">${tab === 'emoji'
+          ? list.map(s => html`<button title=${s.name} onClick=${() => onPick({ type: 'symbol', char: s.char })}>${s.char}</button>`)
+          : list.map(i => html`<button key=${i.ref} title=${i.ref} onClick=${() => onPick({ type: 'icon', ref: i.ref, nodes: i.nodes, stroke: i.stroke })}>
+              <${IconPreview} nodes=${i.nodes} stroke=${i.stroke}/></button>`)}</div>
+        <div class="picker-foot">Material Design Icons (Apache-2.0) · Tabler (MIT) · Lucide (ISC)</div>
       </div>
     </div>`;
 }
@@ -745,7 +778,7 @@ function App() {
 
   // ---- actions
   function addItem(type, props = {}) {
-    if (type === 'symbol' && !props.char) { setSymbolFor('new'); return; }
+    if ((type === 'symbol' && !props.char) || (type === 'icon' && !props.ref)) { setSymbolFor('new'); return; }
     if (type === 'image' && !props.orig) { replaceFor.current = null; fileInput.current.click(); return; }
     let id;
     change(s => {
@@ -929,7 +962,7 @@ function App() {
             <button class="danger" onClick=${() => segAction('del', menu.i)}>Fjern etiketten</button></div>`}
 
           <div class="toolbar">
-            ${['text', 'qr', 'barcode', 'image', 'symbol', 'frame'].map(k => html`
+            ${['text', 'qr', 'barcode', 'image', 'icon', 'frame'].map(k => html`
               <button class="tool" onClick=${() => addItem(k)}><${Icon} name=${k}/>${TYPE_NAMES[k]}</button>`)}
             <div class="spacer"></div>
             <button class=${'tool' + (exact ? ' on' : '')} title="Vis nøyaktig slik skriveren skriver det (svart/hvitt, 180 dpi)" onClick=${() => setExact(!exact)}><${Icon} name="eye"/>Som utskrift</button>
@@ -968,9 +1001,14 @@ function App() {
 
       <input type="file" ref=${fileInput} accept="image/*" hidden onChange=${e => { addImages([...e.target.files]); e.target.value = ''; }}/>
       <input type="file" ref=${lbxInput} accept=".lbx" hidden multiple onChange=${e => { importLbx([...e.target.files]); e.target.value = ''; }}/>
-      ${symbolFor && html`<${SymbolPicker} onClose=${() => setSymbolFor(null)} onPick=${ch => {
-        if (symbolFor === 'new') addItem('symbol', { char: ch });
-        else change(s => { const o = s.items.find(i => i.id === symbolFor); if (o) o.char = ch; });
+      ${symbolFor && html`<${SymbolPicker} onClose=${() => setSymbolFor(null)} onPick=${p => {
+        const props = p.type === 'icon' ? { ref: p.ref, nodes: p.nodes, stroke: p.stroke } : { char: p.char };
+        if (symbolFor === 'new') addItem(p.type, props);
+        else change(s => {                    // replace: keep the place and size, switch between emoji and icon
+          const o = s.items.find(i => i.id === symbolFor); if (!o) return;
+          if (o.type !== p.type) { delete o.char; delete o.ref; delete o.nodes; o.type = p.type; if (p.type === 'icon') o.weight = 2; }
+          Object.assign(o, props);
+        });
         setSymbolFor(null);
       }}/>`}
       ${ctx && seg.items.some(i => i.id === ctx.id) && html`<${ContextMenu} key=${ctx.id + ctx.x + ',' + ctx.y} ctx=${ctx}

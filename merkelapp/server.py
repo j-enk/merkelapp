@@ -6,6 +6,8 @@ REST (JSON unless noted):
     GET  /api/font?family=&bold=&italic=   the font file (the browser uses the server's fonts: same look as print)
     GET  /api/barcode?kind=qr|code128&data=  modules to draw
     GET  /api/symbols?q=               emoji / symbols
+    GET  /api/icons?q=&set=            vector icons (Material Design / Home Assistant, Lucide, Tabler)
+    GET  /api/icons/sets               the icon collections
     POST /api/render  {svg, tape}      -> PNG exactly as printed (black/white, 180 dpi)
     POST /api/check   {tape, segments: [{svg, items}]}  -> print check per segment
     POST /api/import  (file .lbx)      -> document
@@ -119,6 +121,16 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
     async def symbols(q: str = ""):
         from etikettor import symbols as sym
         return [{"char": c, "name": n} for c, n in sym.search(q)[:240]]
+
+    @app.get("/api/icons/sets")
+    async def icon_sets():
+        from . import icons
+        return await asyncio.to_thread(icons.sets)
+
+    @app.get("/api/icons")
+    async def icon_search(q: str = "", set: str = "", limit: int = 240):
+        from . import icons
+        return await asyncio.to_thread(icons.search, q, set or None, max(1, min(limit, 600)))
 
     # ---- render, check
     @app.post("/api/render")

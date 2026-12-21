@@ -166,6 +166,25 @@ class BrowserTest(unittest.TestCase):
             p.keyboard.press("Control+z")
             self.assertNotIn("runs", self.item(p))
 
+    def test_icon_from_collection(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.click(".toolbar >> text=Ikon")
+            p.fill(".modal .search input", "stikkontakt")
+            p.wait_for_selector(".symbols button[title='mdi:power-socket']")
+            p.click(".symbols button[title='mdi:power-socket']")
+            it = [i for i in self.doc(p)["segments"][0]["items"] if i["type"] == "icon"][0]
+            self.assertEqual(it["ref"], "mdi:power-socket")
+            self.assertAlmostEqual(it["w"], it["h"])
+            p.click(".inspector >> text=Bytt …")
+            p.click(".icon-tabs >> text=Lucide")
+            p.fill(".modal .search input", "wifi")
+            p.click(".symbols button[title='lucide:wifi']")
+            it = [i for i in self.doc(p)["segments"][0]["items"] if i["type"] == "icon"][0]
+            self.assertEqual((it["ref"], it["stroke"]), ("lucide:wifi", True))
+            p.click(".inspector >> text=Tykk")
+            self.assertEqual([i for i in self.doc(p)["segments"][0]["items"] if i["type"] == "icon"][0]["weight"], 2.75)
+
 
 if __name__ == "__main__":
     unittest.main()
