@@ -62,8 +62,9 @@ USB access: `sudo cp packaging/60-merkelapp-ptouch.rules /etc/udev/rules.d/ && s
 ## Raspberry Pi (printer on the network)
 
 The server needs no desktop. With the printer connected to a Raspberry Pi, everyone on the home network can use
-Merkelapp from a browser, phones included. The Pi can also share old USB printers as network printers
-(CUPS/AirPrint). Step by step: **[docs/raspberry-pi.en.md](docs/raspberry-pi.en.md)**.
+Merkelapp from a browser, phones included. Step by step:
+**[docs/raspberry-pi.en.md](docs/raspberry-pi.en.md)**, with an optional extra about sharing an ordinary printer through
+CUPS.
 
 In short: `--host 0.0.0.0` makes the server reachable on the network. It then requires an access token and prints a
 link `http://<pi>:8765/?token=…` at startup. Open the link once on each device. `packaging/60-merkelapp-ptouch.rules`

@@ -5,14 +5,12 @@
 Med denne veiledningen får du en Raspberry Pi som står ved siden av etikettskriveren. Merkelapp brukes fra nettleseren
 på PC, mobil eller nettbrett i hjemmenettet, og ingen andre maskiner trenger å installere noe.
 
-Pi-en kan i tillegg være **utskriftsserver for gamle skrivere**. En USB-skriver som mangler nettverk, eller som ikke
-lenger har drivere for nyere Windows/macOS, kobles til Pi-en og deles via CUPS. Den dukker da opp som en vanlig
-nettverksskriver (AirPrint/IPP) på alle maskinene. Dette er del 2. Del 1 virker fint uten.
-
 ```
  PC / mobil ── nettleser ──►  Pi :8765  Merkelapp ── USB ──► Brother P-touch
- PC / mobil ── «Skriv ut» ─►  Pi :631   CUPS      ── USB ──► gammel laser/blekk
 ```
+
+Helt til slutt er det en valgfri ekstradel om å dele en
+[Samsung CLP-325W](#ekstra-samsung-clp-325w-på-samme-pi-valgfritt) fra samme Pi.
 
 ## Hva du trenger
 
@@ -21,11 +19,7 @@ nettverksskriver (AirPrint/IPP) på alle maskinene. Dette er del 2. Del 1 virker
 - Brother P-touch i PT-P700/P750W-klassen, koblet til med USB.
 - En PC med [Raspberry Pi Imager](https://www.raspberrypi.com/software/).
 
----
-
-## Del 1 – Merkelapp
-
-### 1. Legg inn operativsystemet
+## 1. Legg inn operativsystemet
 
 1. Åpne Raspberry Pi Imager og velg **Raspberry Pi OS Lite (64-bit)**. Lite er nok, for skrivebordet trengs ikke.
 2. Trykk tannhjulet / «Rediger innstillinger»:
@@ -41,7 +35,7 @@ Logg inn fra PC-en:
 ssh <brukernavn>@merkelapp.local
 ```
 
-### 2. Installer programmer og Merkelapp
+## 2. Installer programmer og Merkelapp
 
 ```sh
 sudo apt update && sudo apt full-upgrade -y
@@ -60,7 +54,7 @@ minutter.
 > Hvis `pip` begynner å kompilere og feiler: sjekk at OS-et er 64-bits (`uname -m` skal gi `aarch64`). Det finnes
 > ikke ferdigbygde pakker for 32-bits Raspberry Pi OS.
 
-### 3. Gi tilgang til skriveren (USB)
+## 3. Gi tilgang til skriveren (USB)
 
 ```sh
 sudo cp packaging/60-merkelapp-ptouch.rules /etc/udev/rules.d/
@@ -76,7 +70,7 @@ skriveren er der:
 lsusb | grep -i brother          # f.eks. «04f9:2062 Brother Industries, Ltd PT-P750W»
 ```
 
-### 4. Prøv å starte
+## 4. Prøv å starte
 
 ```sh
 .venv/bin/merkelapp --host 0.0.0.0
@@ -94,7 +88,7 @@ kryptert. Bruker du brannmuren `ufw`, åpne bare for hjemmenettet (tilpass adres
 `sudo ufw allow from 192.168.1.0/24 to any port 8765 proto tcp`. Setter du en proxy foran, må den sende videre
 `Host` eller `X-Forwarded-For`, ellers ser alle ut som lokale brukere og slipper inn uten nøkkel.
 
-### 5. Start automatisk
+## 5. Start automatisk
 
 ```sh
 sudo tee /etc/systemd/system/merkelapp.service >/dev/null <<EOF
@@ -117,18 +111,18 @@ sudo systemctl enable --now merkelapp
 journalctl -u merkelapp -n 20        # her står lenken med nøkkelen
 ```
 
-### 6. Snarvei på mobilen
+## 6. Snarvei på mobilen
 
 Åpne `http://merkelapp.local:8765/` i Chrome (Android) eller Safari (iPhone) og velg «Legg til på startskjermen».
 
-### Oppdatere
+## Oppdatere
 
 ```sh
 cd ~/dev/merkelapp && git pull && .venv/bin/pip install -e .
 sudo systemctl restart merkelapp
 ```
 
-### Fonter
+## Fonter
 
 - **Google Fonts:** fonter du legger til med «Flere fonter fra Google …», lastes ned på Pi-en og virker med en gang.
 - **Egne fontfiler (.ttf/.otf):** kopier dem til `~/.local/share/fonts/` på Pi-en, kjør `fc-cache -f` og last siden
@@ -136,7 +130,7 @@ sudo systemctl restart merkelapp
 
 Fontene som brukes, er fontene **på Pi-en**, ikke på PC-en du bruker nettleseren fra.
 
-### Når noe ikke virker
+## Når noe ikke virker
 
 | Problem | Hva du gjør |
 |---|---|
@@ -144,77 +138,78 @@ Fontene som brukes, er fontene **på Pi-en**, ikke på PC-en du bruker nettleser
 | «Fant ingen skriver» | `lsusb` – vises den? Er du med i `plugdev` (`groups`)? Er udev-regelen kopiert? Slå skriveren av og på. |
 | «Ingen tilgang til USB» | Udev-regelen mangler, eller du har ikke logget inn på nytt etter `usermod`. |
 | Siden svarer ikke | `systemctl status merkelapp` og `journalctl -u merkelapp -n 50`. |
-| Skriveren er opptatt | CUPS eller `ipp-usb` har tatt den (se del 2): P-touch skal **ikke** legges inn i CUPS. |
+| Skriveren er opptatt | CUPS eller `ipp-usb` har tatt den: P-touch skal **ikke** legges inn i CUPS. |
 
 ---
 
-## Del 2 – Pi-en som skriverserver for gamle skrivere (valgfritt)
+## Ekstra: Samsung CLP-325W på samme Pi (valgfritt)
 
-CUPS er utskriftssystemet i Linux. Det har drivere for svært mange eldre skrivere, også modeller som Windows og macOS
-har sluttet å støtte. CUPS deler skriveren som en IPP-/AirPrint-skriver, så PC-er, Mac-er, iPhone og Android finner
-den selv. Klientene trenger ingen driver, fordi Pi-en gjør jobben.
+Hopp over denne delen hvis du bare skal bruke Merkelapp.
 
-Merkelapp og CUPS lever side om side på samme Pi: Merkelapp snakker direkte med P-touch over USB, CUPS tar de andre
-skriverne.
+Pi-en kan samtidig dele en Samsung CLP-325W (fargelaser) med alle i huset. Skriveren kan stå i et annet rom: Pi-en
+sender utskriftene over WiFi. CUPS, utskriftssystemet i Linux, tar seg av den og viser den som en vanlig
+nettverksskriver (AirPrint/IPP). Mobiler og PC-er trenger ingen Samsung-driver.
 
-### 1. Installer CUPS og driverne
-
-```sh
-sudo apt install -y cups cups-filters avahi-daemon \
-    printer-driver-gutenprint \
-    printer-driver-hpcups hplip \
-    printer-driver-brlaser \
-    printer-driver-foo2zjs \
-    printer-driver-splix \
-    printer-driver-escpr
-sudo usermod -aG lpadmin $USER
-sudo cupsctl --no-remote-admin --no-remote-any --share-printers
-sudo systemctl restart cups
+```
+ PC / mobil ── «Skriv ut» ──►  Pi :631  CUPS ── WiFi ──► Samsung CLP-325W
 ```
 
-Skriverne deles bare på hjemmenettet. Administrasjonssidene er med vilje ikke åpne på nettet: du når dem via SSH i
-neste steg. Fulgte du en eldre utgave av denne veiledningen, kjør `cupsctl`-linjen på nytt, så lukkes de.
+> **Ikke** legg Brother P-touch inn i CUPS. Merkelapp styrer den selv, og to programmer kan ikke bruke den samtidig.
 
-| Pakke | Dekker |
-|---|---|
-| `printer-driver-gutenprint` | hundrevis av eldre blekk- og laserskrivere (Canon, Epson, HP, Lexmark …) |
-| `hplip`, `printer-driver-hpcups` | HP (LaserJet, DeskJet, OfficeJet) |
-| `printer-driver-brlaser` | Brother laser (HL-, DCP-, MFC-serien) |
-| `printer-driver-foo2zjs` | «GDI»-skrivere som HP LaserJet 1000/1020, Minolta, Samsung CLP |
-| `printer-driver-splix` | Samsung og Xerox laser |
-| `printer-driver-escpr` | Epson blekk |
+### 1. Gjør klar skriveren
 
-Er du usikker på hvilken driver skriveren trenger, søk på modellen hos [OpenPrinting](https://www.openprinting.org/printers).
+1. Koble skriveren til samme nett som Pi-en, ikke gjestenettet. Den er gammel og trenger trolig 2,4 GHz og WPA2.
+2. Finn IP-adressen i ruteren, og gi skriveren **fast adresse** der. Endrer adressen seg, slutter utskriften å virke.
+3. Sjekk fra Pi-en at den svarer. Bytt ut `192.168.1.60` med skriverens adresse, her og i steg 3:
 
-### 2. Legg til skriveren
+```sh
+timeout 3 bash -c '</dev/tcp/192.168.1.60/9100' && echo OK
+```
 
-1. Koble skriveren til Pi-en med USB og slå den på.
-2. Kjør `ssh -L 6310:localhost:631 <brukernavn>@merkelapp.local` på PC-en, la vinduet stå åpent, og åpne
-   `http://localhost:6310/` i nettleseren.
-3. **Administration → Add Printer** og logg inn med brukernavnet og passordet på Pi-en.
-4. Velg skriveren og kryss av for **Share This Printer**.
-5. Velg merke og modell. Finnes ikke modellen, velg en nær modell fra samme serie, eller «Generic PCL 6» / «Generic
-   PostScript» for laserskrivere som støtter det.
-6. Skriv ut en testside: **Maintenance → Print Test Page**.
+### 2. Installer CUPS og driveren
 
-> **Ikke** legg til Brother P-touch i CUPS. Merkelapp styrer den selv, og to programmer kan ikke bruke den samtidig.
+```sh
+sudo apt install -y cups cups-filters avahi-daemon printer-driver-foo2zjs
+sudo cupsctl --no-remote-admin --no-remote-any --share-printers
+sudo lpinfo -m | grep -i clp-325          # viser navnet på driveren
+```
 
-### 3. Bruke skriveren fra andre maskiner
+Skriveren deles bare på hjemmenettet, og administrasjonssidene er med vilje ikke åpne på nettet. Fulgte du en eldre
+utgave av denne veiledningen, kjør `cupsctl`-linjen på nytt, så lukkes de.
 
-- **iPhone/iPad og Mac:** skriveren dukker opp av seg selv (AirPrint).
-- **Android:** innebygd «Standard utskriftstjeneste» (Mopria) finner den.
-- **Windows 10/11:** Innstillinger → Skrivere → Legg til enhet. Velges den ikke av seg selv, legg til manuelt med
-  adressen `http://merkelapp.local:631/printers/<navn>`.
-- **Linux:** dukker opp av seg selv (IPP Everywhere).
+### 3. Legg til skriveren
+
+```sh
+sudo lpadmin -p Samsung -E -v socket://192.168.1.60:9100 \
+    -m "foo2zjs:0/ppd/foo2zjs/Samsung-CLP-325.ppd" -o printer-is-shared=true
+echo "Hei fra Pi-en" | lp -d Samsung
+```
+
+Viste `lpinfo` et annet drivernavn, bruk det etter `-m`.
+
+### 4. Bruk skriveren
+
+- **iPhone, iPad, Mac og Linux:** «Samsung» dukker opp av seg selv.
+- **Android:** innebygd «Standard utskriftstjeneste» finner den.
+- **Windows 10/11:** Innstillinger → Skrivere → Legg til enhet. Finnes den ikke der, legg den til manuelt med
+  adressen `http://merkelapp.local:631/printers/Samsung`.
 
 ### Når noe ikke virker
 
 | Problem | Hva du gjør |
 |---|---|
-| Skriveren vises ikke i «Add Printer» | `lsusb`. Noen skrivere må være på før Pi-en starter. |
-| Jobben blir stående | `http://localhost:6310/jobs` (via SSH som i steg 2), eller `journalctl -u cups -n 50`. |
-| Rare tegn eller ingenting skrives ut | Feil driver: prøv en annen modell i samme serie. |
-| Pi-en blir treg | En Pi Zero 2 W klarer det fint, men store PDF-er med bilder tar tid. Pi 4/5 er raskere. |
+| Du får ikke `OK` i steg 1 | Er skriveren på, på samme nett, og er IP-adressen riktig? |
+| Jobben blir stående | `lpstat -t` og `journalctl -u cups -n 50`. |
+| Rare tegn eller ingenting skrives ut | Sjekk at driveren er CLP-325 (`lpstat -l -p Samsung`). |
+| Dårlige farger | Den åpne driveren er svakere på farger enn på tekst. `sudo getweb 325` laster ned en fargeprofil fra nettet, som så velges i skriverinnstillingene i CUPS. |
+| Du vil bruke nettsiden til CUPS | `sudo usermod -aG lpadmin $USER` på Pi-en. Kjør så `ssh -L 6310:localhost:631 <brukernavn>@merkelapp.local` på PC-en, og åpne `http://localhost:6310/`. |
+
+### Andre skrivere
+
+Oppskriften er den samme, bare med en annen driver. Søk opp modellen hos
+[OpenPrinting](https://www.openprinting.org/printers). Vanlige driverpakker er `printer-driver-gutenprint` (Canon, Epson
+og mange andre), `hplip` (HP), `printer-driver-brlaser` (Brother laser) og `printer-driver-splix` (Samsung og Xerox).
+Er skriveren koblet til Pi-en med USB, finner du adressen til `-v` med `sudo lpinfo -v`.
 
 ---
 
@@ -222,5 +217,6 @@ Er du usikker på hvilken driver skriveren trenger, søk på modellen hos [OpenP
 
 - Fullstendig installasjon på en faktisk Pi. Denne veiledningen er satt sammen fra hvordan Merkelapp kjører på en
   vanlig Linux-PC.
+- Utskrift til en faktisk CLP-325W. Drivernavnet er hentet fra Ubuntus pakke for 64-bits ARM.
 
 Sjekket: `resvg-py` og `zxing-cpp` har ferdige pakker for 64-bits Pi (`aarch64`) på PyPI.
