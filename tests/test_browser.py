@@ -108,6 +108,48 @@ class BrowserTest(unittest.TestCase):
             p.tap(".menu >> text=Dupliser")
             self.assertEqual(self.texts(p), [["Hylle"], ["Hylle"]])
 
+    def test_phone_keyboard_composes_words(self):
+        with Server(tape=24) as srv:
+            p = self.open_phone(srv)
+            ime = p.context.new_cdp_session(p)
+
+            def compose(word):
+                for i in range(1, len(word) + 1):
+                    ime.send("Input.imeSetComposition", {"text": word[:i], "selectionStart": i, "selectionEnd": i})
+
+            p.tap(".paper")                                      # an empty label: one tap is enough
+            p.wait_for_selector(".inline:focus")
+            p.set_viewport_size({"width": 390, "height": 430})   # the keyboard is up
+            p.wait_for_selector(".bottom", state="hidden")
+            self.assertEqual(self.outside(p), [])
+            compose("Boks")
+            p.wait_for_function("localStorage.getItem('merkelapp.draft').includes('Boks')")     # before the word is done
+            ime.send("Input.insertText", {"text": "Boks"})
+            p.keyboard.press("Enter")
+            compose("Hylle")
+            ime.send("Input.insertText", {"text": "Hylle"})
+            p.keyboard.type(" A1")
+            p.keyboard.press("Backspace")
+            self.assertEqual(self.texts(p), [["Boks\nHylle A"]])
+            compose("99")                                        # finished by a tap somewhere else
+            p.touchscreen.tap(30, 240)
+            p.wait_for_selector(".inline", state="detached")
+            self.assertEqual(self.texts(p), [["Boks\nHylle A99"]])
+            p.set_viewport_size({"width": 390, "height": 760})
+            p.wait_for_selector(".bottom .primary:enabled")
+
+    def test_phone_editing_takes_the_focus_during_the_tap(self):
+        # iPhones open the keyboard only then
+        with Server(tape=24) as srv:
+            p = self.open_phone(srv)
+            p.keyboard.type("Hylle")
+            p.touchscreen.tap(20, 400)
+            p.evaluate("addEventListener('click', () => { window.F = document.activeElement.className; })")
+            for button in (".toolbar >> text=Tekst", ".add-seg"):
+                p.tap(button)
+                self.assertEqual(p.evaluate("F"), "kb-hold", button)
+                p.wait_for_selector(".inline:focus")
+
     def test_phone_handles_can_be_hit_with_a_finger(self):
         with Server(tape=24) as srv:
             p = self.open_phone(srv)

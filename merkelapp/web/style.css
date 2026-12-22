@@ -23,7 +23,7 @@ button, input, select { font: inherit; color: inherit; }
 .muted { color: var(--muted); }
 .hint { color: var(--muted); font-size: 13px; }
 
-.app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.app { display: flex; flex-direction: column; height: 100vh; height: var(--vh, 100dvh); }
 .top { display: flex; align-items: center; gap: 14px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; letter-spacing: .2px; }
 .logo { width: 22px; height: 22px; border-radius: 6px; background: var(--accent) url(/static/icon.svg) center/cover; }
@@ -136,6 +136,7 @@ input[type=number] { width: 70px; }
 .badge { position: absolute; z-index: 4; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; color: white; pointer-events: auto; }
 .badge .icon { width: 12px; height: 12px; stroke-width: 3; }
 .badge.ok { background: var(--ok); } .badge.warn { background: var(--warn); } .badge.error { background: var(--err); }
+.kb-hold { position: fixed; top: 60px; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; font-size: 16px; }
 .grab { fill: transparent; touch-action: none; }
 .lib-close { display: none; }
 .ruler-note { position: absolute; left: 12px; bottom: 8px; color: var(--muted); font-size: 12px; }
@@ -301,7 +302,7 @@ input[type=number] { width: 70px; }
   .top .btn { border-color: transparent; background: none; }
   .top .btn + .menu-wrap, .top .menu-wrap { margin-left: -6px; }
   .menu button { min-height: 44px; font-size: 16px; }
-  .menu.right { top: 48px; min-width: min(300px, 86vw); max-height: calc(100dvh - 70px); overflow: auto; }
+  .menu.right { top: 48px; min-width: min(300px, 86vw); max-height: calc(var(--vh, 100dvh) - 70px); overflow: auto; }
   .menu-tape { padding: 4px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
   .menu-tape .tape-select { justify-content: space-between; font-size: 16px; gap: 12px; }
 
@@ -382,7 +383,7 @@ input[type=number] { width: 70px; }
   .acts { display: flex; position: static; }
   .acts button { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
 
-  .modal, .modal.wide, .modal.preview { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; }
+  .modal, .modal.wide, .modal.preview { width: 100vw; height: var(--vh, 100dvh); max-height: none; border-radius: 0; }
   .modal.preview { height: auto; align-self: end; border-radius: 16px 16px 0 0; max-height: 92dvh; }
   .modal-head { padding: 8px 8px 0 14px; font-size: 16px; }
   .modal-head .btn { border-color: transparent; }
@@ -414,8 +415,8 @@ input[type=number] { width: 70px; }
 }
 
 /* the keyboard is up and there is little room: only the label and its settings */
-@media (max-width: 820px) and (max-height: 580px) {
-  .app:has(.inline:focus, .inspector input:not([type=checkbox], [type=range]):focus) :is(.row, .toolbar, .bottom) { display: none; }
+@media (max-width: 820px), (max-height: 500px) and (pointer: coarse) {
+  .app.low:has(.inline:focus, .kb-hold:focus, .inspector input:not([type=checkbox], [type=range]):focus) :is(.row, .toolbar, .bottom) { display: none; }
 }
 
 /* phone on its side: the label to the left, everything else to the right */

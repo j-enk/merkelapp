@@ -92,6 +92,36 @@ function usePhone() {
   return on;
 }
 
+// iPhones zoom in on small text that gets the focus, and stay there. (They still let people zoom with two fingers)
+if (/iPhone|iPad/.test(navigator.userAgent)) document.querySelector('meta[name=viewport]').content += ', maximum-scale=1';
+
+/**
+ * The height that is left above the keyboard of a phone, as --vh for style.css. Android makes the page smaller by itself
+ * (interactive-widget in index.html), iPhones put the keyboard on top of it. Returns true when there is little room.
+ */
+function useRoom() {
+  const [low, setLow] = useState(false);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const f = () => {
+      const h = Math.round(vv.height * vv.scale);          // not smaller because someone zoomed in
+      document.documentElement.style.setProperty('--vh', h + 'px');
+      setLow(h <= 580);
+      if (PHONE.matches && vv.scale === 1) window.scrollTo(0, 0);      // iPhones push the page up as well
+    };
+    vv.addEventListener('resize', f); f();
+    return () => vv.removeEventListener('resize', f);
+  }, []);
+  return low;
+}
+
+/**
+ * Call it in the tap that starts editing. iPhones open the keyboard only when something gets the focus during the tap
+ * itself, and the editor is not there until the next drawing: a hidden field holds the keyboard until then.
+ */
+function openKeyboard() { if (TOUCH.matches) document.querySelector('.kb-hold')?.focus({ preventScroll: true }); }
+
 /** Line icon of the user interface (not the icons that are printed). */
 function Icon({ name }) {
   const P = {
@@ -170,7 +200,8 @@ function wordAt(text, pos) {
  * a selection. onPasteIcon(text) may take over what is pasted (returns true).
  */
 function RichEditor({ item, z, ink, at, onText, onDone, onMenu, onFormat, onUndo, onPasteIcon }) {
-  const el = useRef(null), last = useRef(null), sel = useRef([0, 0]), pending = useRef(null), composing = useRef(false);
+  const el = useRef(null), last = useRef(null), sel = useRef([0, 0]), pending = useRef(null);
+  const composing = useRef(0);           // while a word is being composed (phones, dead keys): the z it was drawn with, else 0
   const itemRef = useRef(item); itemRef.current = item;
   const sig = it => JSON.stringify([it.text, it.runs, it.font, it.size, it.bold, it.italic, it.underline, z]);
 
@@ -236,8 +267,27 @@ function RichEditor({ item, z, ink, at, onText, onDone, onMenu, onFormat, onUndo
     return () => { document.removeEventListener('selectionchange', onSelChange); if (activeEditor?.id === item.id) activeEditor = null; };
   }, []);
 
+  // the browser changed the text by itself (composing): bring the document up to date with what is on the screen
+  const sync = () => {
+    const now = el.current.textContent, old = itemRef.current.text;
+    if (now === old) return;
+    let p = 0; while (p < now.length && p < old.length && now[p] === old[p]) p++;
+    let q = 0; while (q < now.length - p && q < old.length - p && now[now.length - 1 - q] === old[old.length - 1 - q]) q++;
+    const it = D.clone(itemRef.current);
+    D.spliceText(it, p, old.length - q, now.slice(p, now.length - q), pending.current?.at === p ? pending.current.style : null);
+    itemRef.current = it;
+    onText(it);
+  };
+  const redraw = () => {
+    const at = getSel(el.current) || sel.current;
+    el.current.innerHTML = editorHtml(itemRef.current, z); last.current = sig(itemRef.current);
+    sel.current = at; setSel(el.current, ...at);
+  };
+  const onInput = () => { sync(); if (!composing.current) redraw(); };
+
   const onBeforeInput = e => {
-    if (e.inputType === 'insertCompositionText' || e.isComposing) return;   // dead keys / IME: synced at the end
+    // dead keys and phone keyboards compose a word in place, which must not be disturbed: see onInput
+    if (/Composition/.test(e.inputType) || e.isComposing || !e.cancelable) return;
     e.preventDefault();
     const t = e.inputType, root = el.current, len = itemRef.current.text.length;
     let [a, b] = getSel(root) || sel.current;
@@ -259,11 +309,8 @@ function RichEditor({ item, z, ink, at, onText, onDone, onMenu, onFormat, onUndo
     if (str) edit(a, b, str);
   };
   const onCompositionEnd = () => {
-    composing.current = false;
-    const now = el.current.textContent, old = itemRef.current.text;
-    let p = 0; while (p < now.length && p < old.length && now[p] === old[p]) p++;
-    let q = 0; while (q < now.length - p && q < old.length - p && now[now.length - 1 - q] === old[old.length - 1 - q]) q++;
-    edit(p, old.length - q, now.slice(p, now.length - q));
+    composing.current = 0;
+    sync(); pending.current = null; redraw();
   };
   const onKeyDown = e => {
     const mod = e.ctrlKey || e.metaKey;
@@ -275,13 +322,17 @@ function RichEditor({ item, z, ink, at, onText, onDone, onMenu, onFormat, onUndo
     if (mod && /^[zy]$/i.test(e.key)) { e.preventDefault(); onUndo(e.key.toLowerCase() === 'y' || e.shiftKey ? 1 : -1); }
   };
 
+  // a word being composed is not drawn again when the label gets another scale: the editor is stretched instead
+  const zd = composing.current || z;
   const minSize = Math.min(...D.runsOf(item).map(r => r.size ?? item.size));
   return html`<div ref=${el} class="inline" contenteditable="true" spellcheck="false"
-    style=${{ left: item.x * z + 'px', top: D.textTop(item) * z + 'px', minWidth: item.w * z + 'px',
-              width: item.align === 'left' ? 'auto' : item.w * z + 'px', textAlign: item.align, color: ink,
-              fontFamily: `"${item.font}"`, fontSize: minSize * D.PT * z + 'px', lineHeight: D.LINE }}
+    style=${{ left: item.x * z + 'px', top: D.textTop(item) * z + 'px', minWidth: item.w * zd + 'px',
+              transform: zd === z ? '' : `scale(${z / zd})`, transformOrigin: '0 0',
+              width: item.align === 'left' ? 'auto' : item.w * zd + 'px', textAlign: item.align, color: ink,
+              fontFamily: `"${item.font}"`, fontSize: minSize * D.PT * zd + 'px', lineHeight: D.LINE }}
     onPointerDown=${e => e.stopPropagation()}
-    onBeforeInput=${onBeforeInput} onCompositionStart=${() => { composing.current = true; }} onCompositionEnd=${onCompositionEnd}
+    onBeforeInput=${onBeforeInput} onInput=${onInput}
+    oncompositionstart=${() => { composing.current = z; }} oncompositionend=${onCompositionEnd}
     onKeyDown=${onKeyDown}
     onContextMenu=${e => { e.preventDefault(); const r = getSel(el.current) || sel.current; onMenu(e.clientX, e.clientY, r[0] === r[1] ? null : r); }}
     onBlur=${e => { if (e.relatedTarget?.closest?.('.ctx')) return; onDone(); }}></div>`;
@@ -335,7 +386,7 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, pho
     };
     const up = e => {
       stop();
-      if (!moved && !handle && wasSelected && it.type === 'text') { clickAt.current = [e.clientX, e.clientY]; onEdit(it.id); }
+      if (!moved && !handle && wasSelected && it.type === 'text') { clickAt.current = [e.clientX, e.clientY]; openKeyboard(); onEdit(it.id); }
     };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', stop);
@@ -343,13 +394,17 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, pho
 
   return html`
     <div class="stage" ref=${stage} onPointerDown=${() => { clickAt.current = null; onEdit(null); onSelect(null); }}
+         onClick=${e => {                       // phone: a tap anywhere on an empty label starts the writing
+           const t = phone && D.isEmpty(seg) && e.target.closest('.paper') && !e.target.closest('.inline') && seg.items.find(i => i.type === 'text');
+           if (t) { openKeyboard(); onEdit(t.id); }
+         }}
          onDragOver=${e => e.preventDefault()} onDrop=${e => { e.preventDefault(); onDropFiles(e.dataTransfer.files); }}>
       <div class=${'paper' + (col.clear ? ' clear' : '')} style=${{ width: L * z + 'px', height: W * z + 'px' }}>
         ${exactPng ? html`<img class="art exact" src=${exactPng}/>` : html`<${Svg} cls="art" svg=${svg}/>`}
         <div class="band" style=${{ top: t.margin * z + 'px', height: t.printable * z + 'px' }}></div>
         <svg class="overlay" viewBox=${`0 0 ${L} ${W}`} preserveAspectRatio="none">
           ${seg.items.map(it => html`
-            <rect key=${it.id} class=${'hit hit-' + it.type + (it.id === sel ? ' sel' : '')} x=${it.x} y=${it.y} width=${it.w} height=${it.h}
+            <rect key=${it.id} class=${'hit hit-' + it.type + (it.id === sel && it.id !== editing ? ' sel' : '')} x=${it.x} y=${it.y} width=${it.w} height=${it.h}
               onPointerDown=${e => startDrag(e, it, null)}
               onDblClick=${e => { e.stopPropagation(); if (it.type === 'text') { clickAt.current = [e.clientX, e.clientY]; onEdit(it.id); } }}
               onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); if (editing && editing !== it.id) onEdit(null); onSelect(it.id); onMenu(it.id, e.clientX, e.clientY, null); }}/>`)}
@@ -964,7 +1019,7 @@ function App() {
   const [preview, setPreview] = useState(false);
   const [previewFirst, setPreviewFirst] = useState(LS.get('previewFirst', false));
   const [menu, setMenu] = useState(null);
-  const phone = usePhone();
+  const phone = usePhone(), low = useRoom();
   const [libOpen, setLibOpen] = useState(false);        // phone: the library covers the page
   const [ctx, setCtx] = useState(null);                 // right-click menu: {id, x, y, range}
   const [fontPicker, setFontPicker] = useState(null);    // {id, range}: where a chosen font goes
@@ -1133,6 +1188,8 @@ function App() {
     window.addEventListener('keydown', k); window.addEventListener('paste', p);
     return () => { window.removeEventListener('keydown', k); window.removeEventListener('paste', p); };
   }, []);
+  // phone: the settings of the text while it is written, not those of the label
+  useEffect(() => { if (phone && editing && !sel) setSel(editing); }, [phone, editing, sel]);
   const dialogOpen = !!(preview || bulk || symbolFor || fontPicker || (phone && libOpen));
   const closeDialogs = () => { setPreview(false); setBulk(null); setSymbolFor(null); setFontPicker(null); setLibOpen(false); };
   {
@@ -1202,7 +1259,7 @@ function App() {
       id = it.id; s.items.push(it);
     });
     setSel(id);
-    if (type === 'text') setEditing(id);
+    if (type === 'text') { openKeyboard(); setEditing(id); }
   }
   // pasted SVG code or an icon name (mdi:lock, lucide:lock): add it as an icon. Returns true when it was one.
   function pasteIcon(text) {
@@ -1262,6 +1319,7 @@ function App() {
     const d = changeDoc(dd => { dd.segments.splice(cur + 1, 0, segment || D.newSegment(dd.tape)); dd.cuts.splice(cur, 0, true); });
     goSeg(cur + 1); setSel(null);
     const t = d.segments[cur + 1].items.find(i => i.type === 'text' && !i.text);
+    if (t) openKeyboard();
     setEditing(t ? t.id : null);
   }
   function openBulk() { setMenu(null); setEditing(null); setSel(null); setBulk(D.clone(docRef.current.segments[cur])); }
@@ -1291,7 +1349,7 @@ function App() {
     toast('Startet på nytt. Angre henter tilbake det du hadde.');
   }
   function newRow() {
-    const d = D.newDoc(doc.tape); setDoc(d); goSeg(0); setSel(null);
+    const d = D.newDoc(doc.tape); setDoc(d); goSeg(0); setSel(null); openKeyboard();
     setEditing(d.segments[0].items[0].id);
   }
   // show a document from the history or a file, adapted to the tape. append: after the row, unless that is empty
@@ -1416,7 +1474,7 @@ function App() {
   const level = allFindings.some(f => f.level === 'error') ? 'error' : allFindings.length ? 'warn' : 'ok';
   const stColour = status?.connected && status.tape_colour ? `${COLOUR_NO[status.tape_colour] || status.tape_colour} tape, ${COLOUR_NO[status.text_colour] || status.text_colour} skrift` : '';
   return html`
-    <div class="app" onClick=${() => menu && setMenu(null)}>
+    <div class=${'app' + (low ? ' low' : '')} onClick=${() => menu && setMenu(null)}>
       <header class="top">
         <div class="brand"><span class="logo"></span>Merkelapp</div>
         <div class=${'printer' + (status?.connected ? (status.ok ? ' ok' : ' bad') : '')} title=${status?.summary}
@@ -1512,6 +1570,7 @@ function App() {
         </main>
       </div>
 
+      <input class="kb-hold" tabindex="-1" aria-hidden="true"/>
       <input type="file" ref=${fileInput} accept="image/*" hidden onChange=${e => { addImages([...e.target.files]); e.target.value = ''; }}/>
       <input type="file" ref=${lbxInput} accept=".lbx" hidden multiple onChange=${e => { importLbx([...e.target.files]); e.target.value = ''; }}/>
       ${symbolFor && html`<${SymbolPicker} onClose=${() => setSymbolFor(null)} onPick=${p => {
