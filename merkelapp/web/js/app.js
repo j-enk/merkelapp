@@ -4,6 +4,7 @@
 //   Canvas         the current label: selecting, dragging, resizing. RichEditor is the text editor on top of it
 //   Inspector      settings of the selected element, or of the label when nothing is selected
 //   Row, Library   the row of labels at the top; history and templates at the left
+//   usePhone()     small screens get the same parts, arranged for a thumb; the look is at the end of style.css
 //   dialogs        PrintPreview, BulkDialog (bulk.js does the work), SymbolPicker, FontPicker; ContextMenu
 //
 // How a change travels: change(fn) / changeDoc(fn) clone the newest document, let fn alter the clone, lay it out and store
@@ -76,6 +77,21 @@ function Svg({ svg, cls, style }) {
   return html`<div class=${cls} style=${style} dangerouslySetInnerHTML=${{ __html: svg }}></div>`;
 }
 
+// must be the same as the @media rules at the end of style.css
+const PHONE = matchMedia('(max-width: 820px), (max-height: 500px) and (pointer: coarse)');
+const TOUCH = matchMedia('(pointer: coarse)');
+
+/** True while the screen is small (also a phone on its side, and a narrow window on a PC). */
+function usePhone() {
+  const [on, setOn] = useState(PHONE.matches);
+  useEffect(() => {
+    const f = () => setOn(PHONE.matches);
+    PHONE.addEventListener('change', f); f();
+    return () => PHONE.removeEventListener('change', f);
+  }, []);
+  return on;
+}
+
 /** Line icon of the user interface (not the icons that are printed). */
 function Icon({ name }) {
   const P = {
@@ -90,6 +106,8 @@ function Icon({ name }) {
     copy: 'M9 9h11v11H9zM5 15H4V4h11v1', 'al-left': 'M4 6h16M4 10h10M4 14h16M4 18h10', 'al-center': 'M4 6h16M7 10h10M4 14h16M7 18h10',
     'al-right': 'M4 6h16M10 10h10M4 14h16M10 18h10', 'v-top': 'M4 4h16M8 8h8v7H8z', 'v-middle': 'M3 12h4M17 12h4M8 7h8v10H8z',
     'v-bottom': 'M4 20h16M8 9h8v7H8z', left: 'M15 18l-6-6 6-6', right: 'M9 18l6-6-6-6', bolt: 'M13 2L4 14h7l-1 8 9-12h-7z', chev: 'M6 9l6 6 6-6',
+    clock: 'M12 21a9 9 0 110-18 9 9 0 010 18zM12 7v5l3 2', sliders: 'M4 8h8M18 8h2M4 16h2M12 16h8M15 5v6M9 13v6',
+    more: 'M5 11a1 1 0 100 2 1 1 0 000-2zM12 11a1 1 0 100 2 1 1 0 000-2zM19 11a1 1 0 100 2 1 1 0 000-2z',
     restart: 'M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8M3 3v5h5',
   }[name] || '';
   return html`<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d=${P}/></svg>`;
@@ -276,8 +294,9 @@ const HANDLES = ['tl', 't', 'tr', 'r', 'br', 'b', 'bl', 'l'];
 /**
  * The current label, as large as fits (z = px per mm). The label is one SVG picture; invisible rectangles on top of it
  * (.hit) take the clicks. onChange(fn, key): see change() in App. exactPng: show this print image instead of the SVG.
+ * note: more text after the size in the corner. children: buttons on top of the stage (phone).
  */
-function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onSelect, onChange, onEdit, onDropFiles, onMenu, onFormat, onUndo, onPasteIcon }) {
+function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, phone, note, children, onSelect, onChange, onEdit, onDropFiles, onMenu, onFormat, onUndo, onPasteIcon }) {
   const stage = useRef(null), clickAt = useRef(null);
   const [box, setBox] = useState({ w: 800, h: 300 });
   const t = D.TAPES[tape], L = D.segLength(seg), W = t.width;
@@ -286,7 +305,7 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
     ro.observe(stage.current);
     return () => ro.disconnect();
   }, []);
-  const z = Math.max(2, Math.min((box.w - 64) / Math.max(L, 30), (box.h - 56) / W, 28));
+  const z = Math.max(2, Math.min((box.w - (phone ? 32 : 64)) / Math.max(L, 30), (box.h - (phone ? 104 : 56)) / W, 28));
   const svg = useMemo(() => D.segmentSvg(seg, tape, { bg: col.bg, ink: col.ink, hide: editing }), [seg, tape, col.bg, col.ink, editing, D.segLength(seg)]);
   const editItem = seg.items.find(i => i.id === editing);
 
@@ -334,6 +353,12 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
               onPointerDown=${e => startDrag(e, it, null)}
               onDblClick=${e => { e.stopPropagation(); if (it.type === 'text') { clickAt.current = [e.clientX, e.clientY]; onEdit(it.id); } }}
               onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); if (editing && editing !== it.id) onEdit(null); onSelect(it.id); onMenu(it.id, e.clientX, e.clientY, null); }}/>`)}
+          ${TOUCH.matches && seg.items.filter(i => i.id === sel && i.id !== editing).map(it => handlesFor(it).map(h => {
+            // a finger needs more than the visible handle, but the middle must stay free for moving
+            const [hx, hy] = handlePos(it, h), w = Math.min(36 / z, it.w / 2), k = Math.min(36 / z, it.h / 2);
+            return html`<rect key=${'g' + h} class="grab" x=${hx - w / 2} y=${hy - k / 2} width=${w} height=${k}
+                         onPointerDown=${e => startDrag(e, it, h)}/>`;
+          }))}
           ${seg.items.filter(i => i.id === sel && i.id !== editing).map(it => handlesFor(it).map(h => {
             const [hx, hy] = handlePos(it, h), s = 9 / z;
             return html`<rect key=${h} class=${'handle h-' + h} x=${hx - s / 2} y=${hy - s / 2} width=${s} height=${s}
@@ -350,7 +375,8 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
             onMenu=${(x, y, range) => onMenu(editItem.id, x, y, range)}
             onFormat=${(range, patch) => onFormat(editItem.id, range, patch)} onUndo=${onUndo} onPasteIcon=${onPasteIcon}/>`}
       </div>
-      <div class="ruler-note">${D.TAPES[tape].name} mm tape · ${L.toFixed(0)} mm lang</div>
+      <div class="ruler-note">${D.TAPES[tape].name} mm tape · ${L.toFixed(0)} mm lang${note}</div>
+      ${children}
     </div>`;
 }
 
@@ -414,9 +440,9 @@ const Grp = ({ cap, title, grow, children }) => html`
   <div class=${'grp' + (grow ? ' grow' : '')} title=${title}><span class="cap">${cap}</span><div class="ctl">${children}</div></div>`;
 
 /** Settings of `item`, or of the label when it is null. findings: from the print check, per element id. */
-function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, onReplaceImage, onSegLength, onValign, onAuto, onMoreFonts, findings }) {
+function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, onReplaceImage, onSegLength, onValign, onAuto, onMoreFonts, onDuplicate, phone, findings }) {
   if (!item) return html`
-    <div class="inspector">
+    <div class="inspector for-label">
       <${Grp} cap="Etikettlengde">
         <button class=${'chip' + (seg.length ? '' : ' on')} title="Så lang som innholdet" onClick=${() => onSegLength(null)}>Auto</button>
         <input type="number" min="5" max="1000" step="1" placeholder="–" title="Fast lengde i mm" value=${seg.length ? Math.round(seg.length) : ''}
@@ -425,7 +451,8 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
       <${Grp} cap="Elementer">
         <button class="btn" onClick=${onArrange} title="Still opp elementene etter hverandre, midt på tapen">Ordne automatisk</button>
       <//>
-      <span class="hint">Klikk et element for å velge det, og klikk igjen for å skrive. Dra for å flytte, høyreklikk for flere valg.</span>
+      <span class="hint">${phone ? 'Trykk på et element for å velge det, og en gang til for å skrive. Dra for å flytte.'
+        : 'Klikk et element for å velge det, og klikk igjen for å skrive. Dra for å flytte, høyreklikk for flere valg.'}</span>
     </div>`;
   const set = (fn, key) => onChange(s => { const o = s.items.find(i => i.id === item.id); if (o) fn(o); }, key);
   const msgs = findings?.[item.id]?.messages || [];
@@ -493,9 +520,10 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
            onInput=${e => set(o => { o.radius = Math.max(0, Number(e.target.value) || 0); }, 'rad' + item.id)}/><span class="unit">mm</span><//>
     <${Grp} cap="Størrelse"><label class="check"><input type="checkbox" checked=${item.autoFit} onChange=${e => set(o => { o.autoFit = e.target.checked; })}/> Rundt hele etiketten</label><//>`;
   return html`
-    <div class="inspector">
+    <div class=${'inspector for-' + item.type}>
       ${body}
       <div class="spacer"></div>
+      ${phone && html`<button class="btn icon-only" title="Dupliser" onClick=${onDuplicate}><${Icon} name="copy"/></button>`}
       <button class="btn icon-only danger" title=${`Fjern ${TYPE_NAMES[item.type].toLowerCase()} (Delete)`} onClick=${onDelete}><${Icon} name="trash"/></button>
       ${msgs.length > 0 && html`<div class=${'msgs ' + findings[item.id].level}>${msgs.map(m => html`<div>${m}</div>`)}</div>`}
     </div>`;
@@ -792,7 +820,7 @@ function BulkDialog({ template, tape, colours: col, otherLength, rev, onUse, onC
           <div class="bulk-list">${svgs.map((svg, i) => html`<${Svg} key=${i} cls="thumb-svg" svg=${svg} style=${{ width: D.segLength(segs[i]) / D.TAPES[tape].width * 40 + 'px' }}/>`)}</div>
         </div>
         <div class="preview-actions">
-          <span class="muted">${n ? `${n} ${n === 1 ? 'etikett' : 'etiketter'} · ${fmtTape(total)} tape. Erstatter etiketten du står på (Ctrl+Z angrer).` : ''}</span>
+          <span class="muted">${n ? `${n} ${n === 1 ? 'etikett' : 'etiketter'} · ${fmtTape(total)} tape. Erstatter etiketten du står på (kan angres).` : ''}</span>
           <div class="spacer"></div>
           <button class="btn" onClick=${onClose}>Avbryt</button>
           <button class="btn primary" disabled=${!ready} onClick=${use}>${pending ? 'Lager koder …' : n ? `Lag ${n} ${n === 1 ? 'etikett' : 'etiketter'}` : 'Lag etiketter'}</button>
@@ -804,10 +832,13 @@ function BulkDialog({ template, tape, colours: col, otherLength, rev, onUse, onC
 // ---------------------------------------------------------------- row of labels
 
 /** exact: print images per label ("Som utskrift"), or null = drawn from the document. */
-function Row({ doc, cur, colours: col, exact, onSelect, onCut, onAdd, onBulk, onMenu, onRestart }) {
+function Row({ doc, cur, colours: col, exact, phone, onSelect, onCut, onAdd, onBulk, onMenu, onRestart }) {
+  const strip = useRef(null);
+  // keep the current label in sight when the row is longer than the screen
+  useEffect(() => { strip.current.querySelector('.thumb.cur')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [cur, doc.segments.length, D.segLength(doc.segments[cur] || doc.segments[0])]);
   return html`
     <div class="row">
-      <div class="row-scroll">
+      <div class="row-scroll" ref=${strip}>
         ${doc.segments.map((s, i) => html`
           ${i > 0 && html`<button class=${'cut' + (doc.cuts[i - 1] ? ' on' : '')} key=${'c' + i}
                title=${doc.cuts[i - 1] ? 'Klippes her. Klikk for å la etikettene henge sammen.' : 'Henger sammen. Klikk for å klippe her.'}
@@ -818,24 +849,27 @@ function Row({ doc, cur, colours: col, exact, onSelect, onCut, onAdd, onBulk, on
               : html`<${Svg} cls="thumb-svg" svg=${D.segmentSvg(s, doc.tape, { bg: col.bg, ink: col.ink })}
                     style=${{ width: (D.segLength(s) / D.TAPES[doc.tape].width) * 40 + 'px' }}/>`}
           </button>`)}
-        <button class="add-seg" onClick=${onAdd} title="Legg til en etikett til i rekken"><${Icon} name="plus"/> Legg til etikett</button>
-        <button class="add-many" onClick=${onBulk} title="Lag mange like etiketter fra en liste, Excel, CSV eller en nummerserie"><${Icon} name="copy"/> Flere etiketter …</button>
+        <button class="add-seg" onClick=${onAdd} title="Legg til en etikett til i rekken"><${Icon} name="plus"/><span>Legg til etikett</span></button>
+        ${!phone && html`<button class="add-many" onClick=${onBulk} title="Lag mange like etiketter fra en liste, Excel, CSV eller en nummerserie"><${Icon} name="copy"/> Flere etiketter …</button>`}
       </div>
-      <button class="btn ghost restart" onClick=${onRestart} title="Fjern alt og begynn med en tom etikett (kan angres med Ctrl+Z)"><${Icon} name="restart"/> Start på nytt</button>
+      ${phone ? html`<button class="btn ghost icon-only" title="Valg for etiketten"
+          onClick=${e => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); onMenu(cur, r.right, r.bottom + 6); }}><${Icon} name="more"/></button>`
+      : html`<button class="btn ghost restart" onClick=${onRestart} title="Fjern alt og begynn med en tom etikett (kan angres med Ctrl+Z)"><${Icon} name="restart"/> Start på nytt</button>`}
     </div>`;
 }
 
 // ---------------------------------------------------------------- library (history, templates)
 
-/** History and templates. The server searches the history (it can be long), templates are filtered here. */
-function Library({ tab, setTab, history, templates, search, setSearch, tape, colours: col, onOpen, onAppend, onReprint, onDelete, onTemplate, onDeleteTemplate }) {
+/** History and templates; on a phone a page of its own (open, onClose). The server searches the history (it can be long), templates are filtered here. */
+function Library({ open, onClose, tab, setTab, history, templates, search, setSearch, tape, colours: col, onOpen, onAppend, onReprint, onDelete, onTemplate, onDeleteTemplate }) {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const tpl = templates.filter(t => words.every(w => t.title.toLowerCase().includes(w)));
   return html`
-    <aside class="library">
+    <aside class=${'library' + (open ? ' open' : '')}>
       <div class="tabs">
         <button class=${tab === 'history' ? 'on' : ''} onClick=${() => setTab('history')}>Historikk</button>
         <button class=${tab === 'templates' ? 'on' : ''} onClick=${() => setTab('templates')}>Maler</button>
+        <button class="lib-close" title="Lukk" onClick=${onClose}><${Icon} name="x"/></button>
       </div>
       <label class="search"><${Icon} name="search"/><input placeholder="Søk …" value=${search} onInput=${e => setSearch(e.target.value)}/></label>
       <div class="list">
@@ -930,6 +964,8 @@ function App() {
   const [preview, setPreview] = useState(false);
   const [previewFirst, setPreviewFirst] = useState(LS.get('previewFirst', false));
   const [menu, setMenu] = useState(null);
+  const phone = usePhone();
+  const [libOpen, setLibOpen] = useState(false);        // phone: the library covers the page
   const [ctx, setCtx] = useState(null);                 // right-click menu: {id, x, y, range}
   const [fontPicker, setFontPicker] = useState(null);    // {id, range}: where a chosen font goes
   const [symbolFor, setSymbolFor] = useState(null);     // 'new' | item id
@@ -1097,8 +1133,8 @@ function App() {
     window.addEventListener('keydown', k); window.addEventListener('paste', p);
     return () => { window.removeEventListener('keydown', k); window.removeEventListener('paste', p); };
   }, []);
-  const dialogOpen = !!(preview || bulk || symbolFor || fontPicker);
-  const closeDialogs = () => { setPreview(false); setBulk(null); setSymbolFor(null); setFontPicker(null); };
+  const dialogOpen = !!(preview || bulk || symbolFor || fontPicker || (phone && libOpen));
+  const closeDialogs = () => { setPreview(false); setBulk(null); setSymbolFor(null); setFontPicker(null); setLibOpen(false); };
   {
     const onKey = e => {
       if (dialogOpen) {                             // the label behind it must not get the keys
@@ -1235,7 +1271,7 @@ function App() {
     toast(`${segs.length} ${segs.length === 1 ? 'etikett' : 'etiketter'} er klare. Se over dem og skriv ut.`, 'ok');
   }
   // the right-click menu of a label in the row
-  function segMenu(i, x, y) { setMenu({ i, x, y }); }
+  function segMenu(i, x, y) { setMenu({ i, x: Math.max(8, Math.min(x, innerWidth - 230)), y }); }
   function segAction(act, i) {
     setMenu(null);
     if (act === 'dup') { const d = changeDoc(dd => { const c = D.clone(dd.segments[i]); c.items.forEach(it => { it.id = D.uid(); }); dd.segments.splice(i + 1, 0, c); dd.cuts.splice(i, 0, true); }); goSeg(i + 1); }
@@ -1252,7 +1288,7 @@ function App() {
     setMenu(null); setCtx(null);
     if (doc.segments.length === 1 && D.isEmpty(doc.segments[0])) return;
     newRow();
-    toast('Startet på nytt. Ctrl+Z henter tilbake det du hadde.');
+    toast('Startet på nytt. Angre henter tilbake det du hadde.');
   }
   function newRow() {
     const d = D.newDoc(doc.tape); setDoc(d); goSeg(0); setSel(null);
@@ -1355,6 +1391,29 @@ function App() {
   }
 
   const tapeName = D.TAPES[doc.tape]?.name;
+  const labels = phone ? pieces * copies : pieces;      // the number of copies is not in sight on a phone: count them too
+  const lib = fn => e => { setLibOpen(false); fn(e); };
+  // parts that have another place on a phone
+  const tapeSelect = html`<label class="tape-select">Tape
+          <select value=${tapeMode} onChange=${e => { const v = e.target.value === 'auto' ? 'auto' : Number(e.target.value); setTapeMode(v); LS.set('tapeMode', v); }}>
+            <option value="auto">Auto${status?.tape ? ` (${D.TAPES[status.tape]?.name} mm)` : ''}</option>
+            ${info.tapes.map(t => html`<option value=${t.key}>${t.name} mm</option>`)}
+          </select></label>`;
+  const viewButtons = html`
+            <button class=${'tool' + (exact ? ' on' : '')} title="Vis nøyaktig slik skriveren skriver det (svart/hvitt, 180 dpi)" onClick=${() => setExact(!exact)}><${Icon} name="eye"/><span>Som utskrift</span></button>
+            ${phone && html`<div class="spacer"></div>`}
+            <button class="btn icon-only" title="Angre (Ctrl+Z)" disabled=${undo.current.i <= 0} onClick=${() => step(-1)}><${Icon} name="undo"/></button>
+            <button class="btn icon-only" title="Gjør om (Ctrl+Shift+Z)" disabled=${undo.current.i >= undo.current.stack.length - 1} onClick=${() => step(1)}><${Icon} name="redo"/></button>`;
+  const setCount = v => setCopies(Math.min(200, Math.max(1, Math.round(Number(v)) || 1)));
+  const count = html`<input type="number" min="1" max="200" value=${copies} onInput=${e => setCount(e.target.value)}/>`;
+  const printOptions = html`
+            ${phone ? html`<div class="field count"><span>Antall</span>
+                <button class="btn icon-only" title="Færre" onClick=${() => setCount(copies - 1)}>−</button>${count}<button class="btn icon-only" title="Flere" onClick=${() => setCount(copies + 1)}>+</button></div>`
+              : html`<label class="field" title="Hvor mange ganger hele rekken skrives ut">Antall ${count}</label>`}
+            <label class="check" title="Ikke mat ut og klipp etter siste etikett. Sparer tape når du skriver ut flere ganger på rad: den siste klippes ved neste utskrift."><input type="checkbox" checked=${chain} onChange=${e => setChain(e.target.checked)}/> Ikke klipp siste</label>
+            <label class="check" title="Vis nøyaktig hva som skrives ut før det sendes til skriveren"><input type="checkbox" checked=${previewFirst} onChange=${e => { setPreviewFirst(e.target.checked); LS.set('previewFirst', e.target.checked); }}/> Forhåndsvis</label>
+            <label class="check" title="Speilvendt utskrift, for klar tape som skal leses fra baksiden"><input type="checkbox" checked=${mirror} onChange=${e => setMirror(e.target.checked)}/> Speilvend</label>`;
+  const level = allFindings.some(f => f.level === 'error') ? 'error' : allFindings.length ? 'warn' : 'ok';
   const stColour = status?.connected && status.tape_colour ? `${COLOUR_NO[status.tape_colour] || status.tape_colour} tape, ${COLOUR_NO[status.text_colour] || status.text_colour} skrift` : '';
   return html`
     <div class="app" onClick=${() => menu && setMenu(null)}>
@@ -1372,14 +1431,11 @@ function App() {
         </div>
         <div class="tape-use" title="Så mye tape hele raden bruker, medregnet antall kopier. Skriveren mater i tillegg fram litt tape før den første etiketten.">Tapeforbruk <b>${fmtTape(usedTape)}</b></div>
         <div class="spacer"></div>
-        <label class="tape-select">Tape
-          <select value=${tapeMode} onChange=${e => { const v = e.target.value === 'auto' ? 'auto' : Number(e.target.value); setTapeMode(v); LS.set('tapeMode', v); }}>
-            <option value="auto">Auto${status?.tape ? ` (${D.TAPES[status.tape]?.name} mm)` : ''}</option>
-            ${info.tapes.map(t => html`<option value=${t.key}>${t.name} mm</option>`)}
-          </select></label>
+        ${phone ? html`<button class="btn icon-only" title="Historikk og maler" onClick=${() => { setEditing(null); setLibOpen(true); }}><${Icon} name="clock"/></button>` : tapeSelect}
         <div class="menu-wrap">
-          <button class="btn icon-only" onClick=${e => { e.stopPropagation(); setMenu(menu === 'main' ? null : 'main'); }}><${Icon} name="menu"/></button>
+          <button class="btn icon-only" title="Meny" onClick=${e => { e.stopPropagation(); setMenu(menu === 'main' ? null : 'main'); }}><${Icon} name="menu"/></button>
           ${menu === 'main' && html`<div class="menu right">
+            ${phone && html`<div class="menu-tape" onClick=${e => e.stopPropagation()}>${tapeSelect}</div>`}
             <button onClick=${restart}>Start på nytt</button>
             <button onClick=${openBulk}>Flere etiketter …</button>
             <button onClick=${() => { setMenu(null); lbxInput.current.click(); }}>Åpne P-touch-fil (.lbx) …</button>
@@ -1390,14 +1446,16 @@ function App() {
         </div>
       </header>
 
+      ${phone && menu && html`<div class="shade"></div>`}
       <div class="body">
-        <${Library} tab=${tab} setTab=${setTab} history=${history} templates=${templates} search=${search} setSearch=${setSearch}
-          tape=${doc.tape} colours=${col} onOpen=${e => openHistory(e)} onAppend=${e => openHistory(e, true)} onReprint=${reprint}
-          onDelete=${e => remove('/api/history/' + e.id)} onTemplate=${useTemplate}
+        <${Library} open=${phone && libOpen} onClose=${() => setLibOpen(false)}
+          tab=${tab} setTab=${setTab} history=${history} templates=${templates} search=${search} setSearch=${setSearch}
+          tape=${doc.tape} colours=${col} onOpen=${lib(e => openHistory(e))} onAppend=${lib(e => openHistory(e, true))} onReprint=${lib(reprint)}
+          onDelete=${e => remove('/api/history/' + e.id)} onTemplate=${lib(useTemplate)}
           onDeleteTemplate=${t => { if (confirm(`Slette malen «${t.title}»?`)) remove('/api/templates/' + t.id); }}/>
 
         <main class="work">
-          <${Row} doc=${doc} cur=${cur} colours=${col} exact=${exact ? exactPngs : null} onSelect=${selectSeg} onAdd=${() => addSegment()} onBulk=${openBulk} onMenu=${segMenu} onRestart=${restart}
+          <${Row} phone=${phone} doc=${doc} cur=${cur} colours=${col} exact=${exact ? exactPngs : null} onSelect=${selectSeg} onAdd=${() => addSegment()} onBulk=${openBulk} onMenu=${segMenu} onRestart=${restart}
             onCut=${i => changeDoc(d => { d.cuts[i] = !d.cuts[i]; })}/>
           ${menu && typeof menu === 'object' && html`<div class="menu" style=${{ left: menu.x + 'px', top: menu.y + 'px', position: 'fixed' }}>
             <button onClick=${() => segAction('dup', menu.i)}>Dupliser</button>
@@ -1408,18 +1466,19 @@ function App() {
           <div class="toolbar">
             ${['text', 'qr', 'barcode', 'image', 'icon', 'frame'].map(k => html`
               <button class="tool" onClick=${() => addItem(k)}><${Icon} name=${k}/>${TYPE_NAMES[k]}</button>`)}
-            <div class="spacer"></div>
-            <button class=${'tool' + (exact ? ' on' : '')} title="Vis nøyaktig slik skriveren skriver det (svart/hvitt, 180 dpi)" onClick=${() => setExact(!exact)}><${Icon} name="eye"/>Som utskrift</button>
-            <button class="btn icon-only" title="Angre (Ctrl+Z)" disabled=${undo.current.i <= 0} onClick=${() => step(-1)}><${Icon} name="undo"/></button>
-            <button class="btn icon-only" title="Gjør om (Ctrl+Shift+Z)" disabled=${undo.current.i >= undo.current.stack.length - 1} onClick=${() => step(1)}><${Icon} name="redo"/></button>
+            ${!phone && html`<div class="spacer"></div>${viewButtons}`}
           </div>
 
-          <${Canvas} seg=${seg} tape=${doc.tape} sel=${sel} editing=${editing} colours=${col} findings=${findings}
+          <${Canvas} phone=${phone} seg=${seg}
+            note=${phone && (doc.segments.length > 1 || copies > 1) ? ` · ${fmtTape(usedTape)} til sammen` : ''}
+            tape=${doc.tape} sel=${sel} editing=${editing} colours=${col} findings=${findings}
             exactPng=${exact ? exactPng : null} onSelect=${setSel} onChange=${change} onEdit=${setEditing}
             onMenu=${openCtx} onFormat=${(id, range, patch) => formatText(id, range, patch)} onUndo=${step} onPasteIcon=${pasteIcon}
-            onDropFiles=${files => { const f = [...files]; replaceFor.current = null; addImages(f.filter(x => x.type.startsWith('image/'))); importLbx(f.filter(x => /\.lbx$/i.test(x.name))); }}/>
+            onDropFiles=${files => { const f = [...files]; replaceFor.current = null; addImages(f.filter(x => x.type.startsWith('image/'))); importLbx(f.filter(x => /\.lbx$/i.test(x.name))); }}>
+            ${phone && html`<div class="view-tools" onPointerDown=${e => e.stopPropagation()}>${viewButtons}</div>`}
+          <//>
 
-          <${Inspector} item=${item} seg=${seg} fonts=${fonts} onChange=${change} findings=${findings}
+          <${Inspector} key=${item?.type} phone=${phone} onDuplicate=${() => duplicateItem(item)} item=${item} seg=${seg} fonts=${fonts} onChange=${change} findings=${findings}
             onDelete=${() => removeItem(sel)} onArrange=${() => change(s => D.arrange(s, doc.tape))}
             onSymbol=${() => setSymbolFor(sel)} onReplaceImage=${() => { replaceFor.current = sel; fileInput.current.click(); }}
             onSegLength=${v => change(s => { s.length = v == null ? null : Math.min(1000, Math.max(5, v)); })} onValign=${k => valign(sel, k)}
@@ -1427,11 +1486,11 @@ function App() {
 
           <footer class="bottom">
             <div class="check-wrap">
-              <button class=${'checksum ' + (allFindings.some(f => f.level === 'error') ? 'error' : allFindings.length ? 'warn' : 'ok')}
-                   disabled=${!allFindings.length} onClick=${e => { e.stopPropagation(); setMenu(menu === 'checks' ? null : 'checks'); }}
+              <button class=${'checksum ' + level} disabled=${!allFindings.length}
+                   onClick=${e => { e.stopPropagation(); setMenu(menu === 'checks' ? null : 'checks'); }}
                    title="Utskriftskontrollen ser på utskriftsbildet: om kodene kan leses, om noe er utenfor tapen, om teksten er for liten">
-                <${Icon} name=${allFindings.some(f => f.level === 'error') ? 'x' : allFindings.length ? 'warn' : 'check'}/>
-                ${allFindings.length ? `${allFindings.length} ting å se på før utskrift` : 'Klar til utskrift'}
+                <${Icon} name=${{ error: 'x', warn: 'warn', ok: 'check' }[level]}/>
+                ${phone ? allFindings.length || 'Klar' : allFindings.length ? `${allFindings.length} ting å se på før utskrift` : 'Klar til utskrift'}
               </button>
               ${menu === 'checks' && allFindings.length > 0 && html`<div class="menu checks-list">
                 ${allFindings.map(f => html`<button class=${f.level} onClick=${() => { setMenu(null); goSeg(f.seg); setSel(f.id); setEditing(null); }}>
@@ -1439,13 +1498,13 @@ function App() {
                   <span>${doc.segments.length > 1 ? html`<b>Etikett ${f.seg + 1}: </b>` : ''}${f.message}</span></button>`)}
               </div>`}
             </div>
-            <div class="spacer"></div>
-            <label class="field" title="Hvor mange ganger hele rekken skrives ut">Antall <input type="number" min="1" max="200" value=${copies} onInput=${e => setCopies(Math.min(200, Math.max(1, Math.round(Number(e.target.value)) || 1)))}/></label>
-            <label class="check" title="Ikke mat ut og klipp etter siste etikett. Sparer tape når du skriver ut flere ganger på rad: den siste klippes ved neste utskrift."><input type="checkbox" checked=${chain} onChange=${e => setChain(e.target.checked)}/> Ikke klipp siste</label>
-            <label class="check" title="Vis nøyaktig hva som skrives ut før det sendes til skriveren"><input type="checkbox" checked=${previewFirst} onChange=${e => { setPreviewFirst(e.target.checked); LS.set('previewFirst', e.target.checked); }}/> Forhåndsvis</label>
-            <label class="check" title="Speilvendt utskrift, for klar tape som skal leses fra baksiden"><input type="checkbox" checked=${mirror} onChange=${e => setMirror(e.target.checked)}/> Speilvend</label>
+            ${phone ? html`<div class="check-wrap">
+              <button class=${'btn icon-only' + (copies > 1 || chain || mirror || previewFirst ? ' on' : '')} title="Valg for utskriften"
+                      onClick=${e => { e.stopPropagation(); setMenu(menu === 'print' ? null : 'print'); }}><${Icon} name="sliders"/></button>
+              ${menu === 'print' && html`<div class="menu print-options" onClick=${e => e.stopPropagation()}>${printOptions}</div>`}
+            </div>` : html`<div class="spacer"></div>${printOptions}`}
             <button class="btn primary" disabled=${printing || !!blocked} title=${blocked || 'Skriv ut (Ctrl+Enter)'} onClick=${() => doPrint()}>
-              <${Icon} name="print"/>${printing ? (printMsg || 'Skriver ut …') : pieces > 1 ? `Skriv ut ${pieces} etiketter` : 'Skriv ut'}
+              <${Icon} name="print"/>${printing ? (printMsg || 'Skriver ut …') : labels > 1 ? `Skriv ut ${labels} etiketter` : 'Skriv ut'}
             </button>
           </footer>
           ${mismatch && html`<div class="notice">Skriveren har ${D.TAPES[status.tape]?.name} mm tape, etiketten er ${tapeName} mm.

@@ -14,6 +14,10 @@ Made for the PT-P700/P750W class and all TZe widths from 3.5 to 24 mm. ("Merkela
 
 ![Main view: a row of three labels, and a label with text and a QR code on yellow tape](docs/images/hovedvisning.png)
 
+On a phone everything is arranged for the thumb. History and templates are behind the clock at the top:
+
+![The phone view: a label with a QR code, text formatting, and the icon picker](docs/images/mobil.png)
+
 <details>
 <summary>More screenshots</summary>
 
