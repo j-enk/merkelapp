@@ -24,8 +24,10 @@ def tape_info(key: int) -> dict:
 
 
 def all_tapes() -> list[dict]:
+    """Every tape width, narrowest first."""
     return [tape_info(k) for k in sorted(TAPES)]
 
 
 def mm_to_px(mm: float) -> int:
+    """mm -> whole print dots, at least one."""
     return max(1, round(mm / 25.4 * DPI))

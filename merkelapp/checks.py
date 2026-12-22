@@ -12,7 +12,7 @@ Result: one entry per finding, level "ok" | "warn" | "error", with a Norwegian m
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Sequence
 
 from PIL import Image, ImageOps
 
@@ -23,10 +23,19 @@ MIN_TEXT_PT = 5.0           # cap height below ~3 dots: letters run together
 
 
 def _px(mm: float) -> float:
+    """mm -> print dots."""
     return mm / 25.4 * DPI
 
 
+def _crop(img: Image.Image, box: Sequence[float]) -> Optional[Image.Image]:
+    """The part of box (x0, y0, x1, y1) that is inside the image, None when nothing is. The boxes come from the browser:
+    never allocate what they ask for."""
+    x0, y0, x1, y1 = max(0, round(box[0])), max(0, round(box[1])), min(img.width, round(box[2])), min(img.height, round(box[3]))
+    return img.crop((x0, y0, x1, y1)).convert("L") if x1 > x0 and y1 > y0 else None
+
+
 def _decode(img: Image.Image) -> list[str]:
+    """The content of all codes in the image (empty without zxing-cpp)."""
     try:
         import zxingcpp
     except ImportError:
@@ -39,14 +48,14 @@ def _decode(img: Image.Image) -> list[str]:
     return texts
 
 
-def _ink_in(img: Image.Image, box: tuple[int, int, int, int]) -> bool:
-    x0, y0, x1, y1 = (max(0, box[0]), max(0, box[1]), min(img.width, box[2]), min(img.height, box[3]))
-    if x1 <= x0 or y1 <= y0:
-        return False
-    return img.crop((x0, y0, x1, y1)).convert("L").getextrema()[0] < 128
+def _ink_in(img: Image.Image, box: Sequence[float]) -> bool:
+    """Is anything black inside the box?"""
+    crop = _crop(img, box)
+    return crop is not None and crop.getextrema()[0] < 128
 
 
 def decoder_available() -> bool:
+    """Is zxing-cpp installed? Without it codes are not read back, only measured."""
     try:
         import zxingcpp  # noqa: F401
         return True
@@ -55,12 +64,14 @@ def decoder_available() -> bool:
 
 
 def _nb(v: float) -> str:
+    """Number with a decimal comma."""
     return f"{v:.1f}".replace(".", ",")
 
 
-def check_segment(svg: str, tape: int, items: list[dict], image: Optional[Image.Image] = None) -> list[dict]:
+def check_segment(svg: str, tape: int, items: list[dict]) -> list[dict]:
+    """Check one label. items: see checkItems() in web/js/doc.js. Findings: see the top of this file."""
     info = tape_info(tape)
-    img = image if image is not None else render_svg(svg, tape)
+    img = render_svg(svg, tape)
     out: list[dict] = []
     top, bottom = info["margin"], info["width"] - info["margin"]
 
@@ -80,8 +91,8 @@ def check_segment(svg: str, tape: int, items: list[dict], image: Optional[Image.
             modules = max(1, int(it.get("modules") or 1))
             dots = _px(w) / modules
             box = (round(_px(x)), round(_px(y)), round(_px(x + w)), round(_px(y + h)))
-            crop = img.crop(box)
-            texts = _decode(crop)
+            crop = _crop(img, box)
+            texts = _decode(crop) if crop else []
             name = "QR-koden" if kind == "qr" else "Strekkoden"
             if data in texts:
                 add("ok", it, f"{name} kan leses ({_nb(dots)} punkter per modul).")
@@ -94,7 +105,7 @@ def check_segment(svg: str, tape: int, items: list[dict], image: Optional[Image.
                                 "Bruk større tape, kortere data eller gjør koden større.")
             quiet = _px(2.0 if kind == "qr" else 2.5)        # ~ 2 mm free space at the sides
             around = [(box[0] - quiet, box[1], box[0] - 1, box[3]), (box[2] + 1, box[1], box[2] + quiet, box[3])]
-            if any(_ink_in(img, tuple(round(v) for v in b)) for b in around):
+            if any(_ink_in(img, b) for b in around):
                 add("warn", it, f"{name} står tett inntil noe annet. La det være litt luft rundt den.")
         elif kind == "text":
             size = float(it.get("size") or 0)
@@ -106,7 +117,9 @@ def check_segment(svg: str, tape: int, items: list[dict], image: Optional[Image.
                 add("error", it, f"Symbolet {it['char']} finnes ikke i svart-hvitt-fonten og blir nesten borte på "
                                  "tapen. Bytt det ut med et ikon.")
         elif kind == "image":
-            crop = img.crop((round(_px(x)), round(_px(y)), round(_px(x + w)), round(_px(y + h)))).convert("L")
+            crop = _crop(img, (_px(x), _px(y), _px(x + w), _px(y + h)))
+            if crop is None:
+                continue
             hist = crop.histogram()
             black = sum(hist[:128]) / max(1, crop.width * crop.height)
             if black < 0.01:

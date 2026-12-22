@@ -10,7 +10,7 @@ const norm = s => s.trim().toLowerCase();
 
 // ---------------------------------------------------------------- the list
 
-// file bytes -> text: UTF-8, UTF-16 with BOM, or Windows-1252 (what Excel writes as "CSV")
+/** File bytes -> text: UTF-8, UTF-16 with BOM, or Windows-1252 (what Excel writes as "CSV"). */
 export function decodeText(buf) {
   const b = new Uint8Array(buf);
   if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
@@ -18,8 +18,10 @@ export function decodeText(buf) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1252').decode(b); }
 }
 
-// '\t' | ';' | ',' | '' (one column). A comma or semicolon in a pasted list is usually part of the text ("Salt, grovt"),
-// so those count only when every line has them; a comma only in a CSV file or when the first line names the fields.
+/**
+ * '\t' | ';' | ',' | '' (one column). A comma or semicolon in a pasted list is usually part of the text ("Salt, grovt"),
+ * so a semicolon counts only when every line has one, and a comma only in a CSV file or when the first line names the fields.
+ */
 export function detectDelimiter(text, isFile = false, fields = []) {
   const ls = text.split(/\r?\n/).filter(l => l.trim());
   if (!ls.length) return '';
@@ -30,7 +32,7 @@ export function detectDelimiter(text, isFile = false, fields = []) {
   return '';
 }
 
-// rows of cells; quoted cells may hold delimiters and line breaks ("" = a quote). Empty rows are dropped.
+/** Rows of cells; quoted cells may hold delimiters and line breaks ("" = a quote). Empty rows are dropped. */
 export function parseTable(text, delim) {
   text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/^sep=.\n/i, '');
   if (!delim) return text.split('\n').map(l => [l.trim()]).filter(r => r[0]);
@@ -53,7 +55,7 @@ export function parseTable(text, delim) {
 
 // ---------------------------------------------------------------- series
 
-// "1".."24", "01".."24", "A".."F", or a grid "A1".."D6" (A1, A2 … D6). Throws with a message for the user.
+/** "1".."24", "01".."24", "A".."F", or a grid "A1".."D6" (A1, A2 … D6), as rows of one cell. Throws with a message for the user. */
 export function series(from, to, before = '', after = '') {
   const parse = s => /^([A-Za-z]?)(\d{0,9})$/.exec(s.trim());
   const a = parse(from), b = parse(to);
@@ -76,16 +78,17 @@ export function series(from, to, before = '', after = '') {
 const KEY = { text: 'text', qr: 'data', barcode: 'data' };
 const inOrder = seg => seg.items.filter(i => KEY[i.type]).sort((a, b) => a.x - b.x);
 
-// field names in the label, in reading order: "{navn} {hylle}" -> ["navn", "hylle"]
+/** Field names in the label, in reading order and lower case: "{Navn} {hylle}" -> ["navn", "hylle"]. */
 export function fieldsOf(seg) {
   const out = [];
   for (const it of inOrder(seg)) for (const m of (it[KEY[it.type]] || '').matchAll(FIELD)) if (!out.includes(norm(m[1]))) out.push(norm(m[1]));
   return out;
 }
 
-// where a value goes in a label without fields: the first text, else the first code
+/** Where a value goes in a label without fields: the first text, else the first code. */
 export const targetOf = seg => { const its = inOrder(seg); return its.find(i => i.type === 'text') || its[0] || null; };
 
+/** Does the first row name the columns? Only when it names a field on the label: "Navn" may also be a label of its own. */
 export const isHeader = (row, fields) => !!row && row.some(c => fields.includes(norm(c)));
 
 // what each field is replaced with: field -> (row, index) => text. Fields that match nothing are left out.
@@ -101,7 +104,13 @@ function lookup(fields, header, columns) {
   return map;
 }
 
-// one label per row. Returns {segments, missing: field names without a column}
+/**
+ * One label per row.
+ * @param {D.Segment} template  the label that is copied (not changed)
+ * @param {string[][]} rows     cells, from parseTable or series
+ * @param {?string[]} header    column names, or null: the fields take the columns in order
+ * @returns {{segments, missing}} missing: field names without a column (they stay as they are on the labels)
+ */
 export function makeLabels(template, tape, rows, header = null) {
   const fields = fieldsOf(template), columns = Math.max(0, header?.length || 0, ...rows.map(r => r.length));
   const map = lookup(fields, header, columns), t = D.TAPES[tape];
@@ -132,8 +141,7 @@ export function makeLabels(template, tape, rows, header = null) {
   return { segments, missing: fields.filter(f => !map.has(f)) };
 }
 
-const codesOf = segs => segs.flatMap(s => s.items.filter(i => i.type === 'qr' || i.type === 'barcode').map(i => D.codeFor(i.type === 'qr' ? 'qr' : 'code128', i.data)));
-export const codesPending = segs => codesOf(segs).some(c => c.pending);
-export const codeErrors = segs => codesOf(segs).filter(c => c.error).length;
-// labels with a fixed length whose content no longer fits
+export const codesPending = segs => D.codesOf(segs).some(c => c.pending);
+export const codeErrors = segs => D.codesOf(segs).filter(c => c.error).length;
+/** Number of labels with a fixed length whose content no longer fits. */
 export const tooLong = segs => segs.filter(s => s.length && D.contentEnd(s) > s.length + 0.05).length;

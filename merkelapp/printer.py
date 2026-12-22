@@ -1,12 +1,16 @@
 """The printer as a service: status polled in the background, print jobs one at a time.
 
-Listeners (WebSocket connections) get every status change and the progress of print jobs. Polling pauses while a
-job is printing (the USB device is in use).
+Listeners (WebSocket connections) get every status change and the progress of print jobs.
+
+Only one thread may talk to the USB device. Two locks see to that:
+    _lock    one print job at a time; a second job is refused at once ("holder på med en annen jobb")
+    _device  held by whoever uses the device. A status query gives up when it is taken; a print job waits for a query
+             that is under way (at most a few seconds)
 """
 from __future__ import annotations
 
-import asyncio
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -27,6 +31,7 @@ ERRORS_NO = {
 
 
 def summary_no(st) -> str:
+    """One line about the printer: model, tape and errors."""
     if st.tape_mm is not None:
         text = f"{st.model}: {'3,5' if st.tape_mm == 4 else st.tape_mm} mm tape"
     else:
@@ -38,9 +43,16 @@ def summary_no(st) -> str:
 
 
 def norsk(msg: str) -> str:
-    """Translate the messages the printing engine can raise or report."""
-    import re
+    """Translate the messages the printing engine (ptouch/) can raise or report. Unknown ones are returned as they are."""
     rules = [
+        (r"^No Brother P-touch printer found on USB.*$", "Fant ingen P-touch-skriver på USB. Er den slått på?"),
+        (r"^No permission to open (.+)\.$", "Ingen tilgang til skriveren (USB-rettigheter)."),
+        (r"^(.+) is in use by another program\.$", "Skriveren brukes av et annet program."),
+        (r"^A print job is active \((.+)\);.*$", r"En annen utskrift er i gang (\1). Prøv igjen når den er ferdig."),
+        (r"^CUPS does not answer;.*$", "Utskriftssystemet (CUPS) svarer ikke."),
+        (r"^The printer at (.+) does not accept data \(timeout\)\.$", "Skriveren tar ikke imot data. Slå den av og på, og prøv igjen."),
+        (r"^The printer at (.+) did not answer in time\.$", "Skriveren svarte ikke. Slå den av og på, og prøv igjen."),
+        (r"^Printer device (.+) does not exist\.$", "Skriveren er ikke tilkoblet."),
         (r"^Printing on (.+) \((.+) mm\) …$", r"Skriver ut på \1 (\2 mm) …"),
         (r"^The printer has (.+) mm tape, but the label is for (.+) mm tape\.$", r"Skriveren har \1 mm tape, men etiketten er laget for \2 mm."),
         (r"^The printer did not report 'printing completed' in time\.$", "Skriveren meldte ikke fra om at utskriften var ferdig. Sjekk etiketten."),
@@ -62,11 +74,16 @@ def norsk(msg: str) -> str:
 
 
 def _ERROR_TEXTS() -> dict:
+    """Error key -> English text, from the printer's two error bytes."""
     from .ptouch import printerstatus as ps
     return {k: t for _b, (k, t) in list(ps.ERROR1_BITS.items()) + list(ps.ERROR2_BITS.items())}
 
 
 def status_dict(st) -> dict:
+    """Status for the browser, from a PrinterStatus, the exception of a failed query, or None (not asked yet).
+
+    connected: the printer answered; ok: it can print now; summary: one line for the user. With a printer also model,
+    tape (mm, None = no cassette), tape_colour, text_colour, media and errors (keys of ERRORS_NO)."""
     from .ptouch import printerstatus as ps
     if isinstance(st, ps.PrinterStatus):
         ok = st.tape_mm is not None and not st.errors
@@ -82,22 +99,25 @@ def status_dict(st) -> dict:
 
 @dataclass
 class PrinterService:
+    """The one printer of this server. All methods may be called from any thread."""
     query: Optional[Callable] = None            # () -> PrinterStatus (raises when no printer); tests inject one
     print_fn: Optional[Callable] = None         # (tape, images, copies, chain, mirror, progress) -> str
     status: dict = field(default_factory=lambda: status_dict(None))
     printing: bool = False
     _listeners: list = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _device: threading.Lock = field(default_factory=threading.Lock)
     _stop: threading.Event = field(default_factory=threading.Event)
     _thread: Optional[threading.Thread] = None
-    _loop: Optional[asyncio.AbstractEventLoop] = None
 
     # ---- listeners
     def subscribe(self, fn: Callable[[dict], None]) -> Callable[[], None]:
+        """Call fn with every message (from the thread that caused it). Returns the function that unsubscribes."""
         self._listeners.append(fn)
         return lambda: self._listeners.remove(fn) if fn in self._listeners else None
 
     def _emit(self, msg: dict) -> None:
+        """Send a message to all listeners. One that fails (a closed connection) must not stop the others."""
         for fn in list(self._listeners):
             try:
                 fn(msg)
@@ -106,21 +126,26 @@ class PrinterService:
 
     # ---- status
     def _query(self):
+        """The status from the printer itself, or from the function the tests give."""
         if self.query:
             return self.query()
         from .ptouch import printerstatus as ps
         return ps.query_status(queue=os.environ.get("MERKELAPP_CUPS_QUEUE"), timeout=1.5)
 
     def poll(self) -> dict:
-        if self.printing:
-            return self.status
+        """Ask the printer now and tell the listeners if anything changed. While the device is in use the last known
+        status is returned."""
         from .ptouch import printerstatus as ps
+        if not self._device.acquire(blocking=False):
+            return self.status
         try:
             st = self._query()
         except ps.PrinterBusy:
             return self.status
         except Exception as e:
             st = e
+        finally:
+            self._device.release()
         new = status_dict(st)
         if new != self.status:
             self.status = new
@@ -128,6 +153,7 @@ class PrinterService:
         return new
 
     def start(self) -> None:
+        """Poll every POLL_SECONDS until stop()."""
         if self._thread:
             return
 
@@ -139,14 +165,21 @@ class PrinterService:
         self._thread.start()
 
     def stop(self) -> None:
+        """End the polling thread. A running print job is not stopped."""
         self._stop.set()
 
     # ---- printing
     def print_images(self, tape: int, images: list, copies: int = 1, chain: bool = False, mirror: bool = False,
                      job: str = "") -> str:
-        """Blocking. Raises on errors (message for the user)."""
+        """Print and wait until the printer is done. Returns a message for the user, or raises RuntimeError with one.
+
+        images: the pieces, each cut off after printing. chain: do not feed and cut after the last one. mirror: for
+        clear tape read from behind. job: id that goes with the progress messages."""
         if not self._lock.acquire(blocking=False):
             raise RuntimeError("Skriveren holder på med en annen jobb.")
+        if not self._device.acquire(timeout=15):
+            self._lock.release()
+            raise RuntimeError("Skriveren svarer ikke. Slå den av og på, og prøv igjen.")
         self.printing = True
         say = lambda m: self._emit({"type": "print_progress", "job": job, "message": norsk(m)})  # noqa: E731
         try:
@@ -165,6 +198,7 @@ class PrinterService:
             return f"{n} {'etikett' if n == 1 else 'etiketter'} skrevet ut."
         finally:
             self.printing = False
+            self._device.release()
             self._lock.release()
             time.sleep(0.2)
             threading.Thread(target=self.poll, daemon=True).start()

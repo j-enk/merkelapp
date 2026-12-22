@@ -380,6 +380,205 @@ class BrowserTest(unittest.TestCase):
         finally:
             undo()
 
+    # ---- found in code review: each of these failed before the fix
+
+    def photo(self, w=600, h=200):
+        import io
+        from PIL import Image
+        img = Image.new("RGB", (w, h), "white")
+        img.paste("black", (0, 0, w // 2, h))
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        return {"name": "bilde.png", "mimeType": "image/png", "buffer": buf.getvalue()}
+
+    def test_reprint_waits_for_the_codes(self):
+        """A QR code that this page has not fetched yet must not be printed as a placeholder box."""
+        with Server(tape=24) as srv:
+            p = self.open(srv)
+            p.click("text=QR-kode")
+            p.fill(".inspector input.grow", "https://example.org/gammel")
+            p.wait_for_selector(".checksum.ok")
+            p.click("button.primary")
+            p.wait_for_selector(".library .entry")
+            p.click(".restart")
+            p.reload()
+            p.wait_for_selector(".printer.ok")
+            p.hover(".library .entry")
+            p.click(".library .entry button[title='Skriv ut igjen']")
+            p.wait_for_selector(".toast.ok >> text=skrevet ut")
+            a, b = [j["images"][0] for j in srv.state["jobs"]]
+            self.assertEqual(a.tobytes(), b.tobytes())
+
+    def test_print_button_recovers_when_the_connection_drops(self):
+        import threading
+        with Server(tape=12) as srv:
+            go = threading.Event()
+            srv.printer.print_fn = lambda *a: (go.wait(20), "ferdig")[1]
+            p = self.browser.new_page(viewport={"width": 1360, "height": 860})
+            self.errors = []
+            p.add_init_script("const W = WebSocket; window.socks = []; window.WebSocket = class extends W { constructor(...a) { super(...a); socks.push(this); } }")
+            p.goto(srv.url)
+            p.wait_for_selector(".printer.ok")
+            p.keyboard.type("Hei")
+            p.click("button.primary")
+            p.wait_for_selector("button.primary:disabled")
+            p.evaluate("socks[0].close()")
+            p.wait_for_selector(".toast.error >> text=Mistet kontakten", timeout=5000)
+            p.wait_for_selector("button.primary:enabled", timeout=5000)
+            go.set()
+
+    def test_preview_prints_once_and_cancel_does_not_print(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.keyboard.type("Hei")
+            p.click("text=Forhåndsvis")
+            for key, jobs in (("cancel", 0), ("Enter", 1), ("Control+Enter", 2)):
+                p.click("footer button.primary")
+                p.wait_for_selector(".modal.preview")
+                if key == "cancel":
+                    p.focus(".preview-actions .btn >> text=Avbryt")
+                    p.keyboard.press("Enter")
+                else:
+                    p.keyboard.press(key)
+                p.wait_for_selector(".modal.preview", state="detached")
+                p.wait_for_timeout(700)
+                self.assertEqual(len(srv.state["jobs"]), jobs, key)
+                self.assertEqual(p.locator(".toast.error").count(), 0, key)
+
+    def test_keys_do_not_reach_the_label_behind_a_dialog(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.keyboard.type("Hei")
+            p.keyboard.press("Escape")
+            p.click(".hit.hit-text")
+            p.click(".menu-wrap button")
+            p.click(".menu >> text=Forhåndsvisning")
+            p.keyboard.press("Delete")
+            self.assertEqual(self.texts(p), [["Hei"]])
+            p.keyboard.press("Escape")
+            p.wait_for_selector(".modal", state="detached", timeout=3000)
+
+    def test_picture_can_be_undone(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.keyboard.type("Hei")
+            p.set_input_files("input[accept='image/*']", files=[self.photo()])
+            p.wait_for_function("(JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0].items[1] || {}).src > ''")
+            p.click("button[title^=Angre]")
+            p.wait_for_timeout(400)
+            self.assertEqual([i["type"] for i in self.doc(p)["segments"][0]["items"]], ["text"])
+            p.click("button[title^='Gjør om']")
+            p.wait_for_timeout(400)
+            self.assertEqual([i["type"] for i in self.doc(p)["segments"][0]["items"]], ["text", "image"])
+
+    def test_undo_goes_past_a_tape_change(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.keyboard.type("Hei")
+            p.keyboard.press("Escape")
+            p.click("text=QR-kode")
+            srv.state["tape"] = 24
+            p.wait_for_function("JSON.parse(localStorage.getItem('merkelapp.draft')).tape === 24")
+            p.click("button[title^=Angre]")
+            p.wait_for_timeout(300)
+            d = self.doc(p)
+            self.assertEqual((d["tape"], [i["type"] for i in d["segments"][0]["items"]]), (24, ["text"]))
+
+    def test_pictures_in_all_labels_follow_the_tape(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.set_input_files("input[accept='image/*']", files=[self.photo()])
+            p.wait_for_function("(JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0].items[0] || {}).src > ''")
+            p.click(".add-seg")
+            srv.state["tape"] = 24
+            size = """import('/static/js/doc.js').then(async D => { const it = JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0].items[0];
+                      const i = new Image(); i.src = it.src; await i.decode(); return [i.height, Math.round(it.h / D.DOT)]; })"""
+            p.wait_for_function("JSON.parse(localStorage.getItem('merkelapp.draft')).tape === 24")
+            p.wait_for_timeout(700)
+            got, want = p.evaluate(size)
+            self.assertEqual(got, want)
+
+    def test_pictures_with_the_same_id_settle(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.set_input_files("input[accept='image/*']", files=[self.photo()])
+            p.wait_for_function("(JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0].items[0] || {}).src > ''")
+            p.evaluate("""() => { const d = JSON.parse(localStorage.getItem('merkelapp.draft')), s = JSON.parse(JSON.stringify(d.segments[0]));
+                          s.items[0].h /= 2; s.items[0].w /= 2; d.segments.push(s); d.cuts.push(true);
+                          localStorage.setItem('merkelapp.draft', JSON.stringify(d)); }""")
+            p.reload()
+            p.wait_for_selector(".thumb >> nth=1")
+            p.wait_for_timeout(900)
+            a = [s["items"][0]["_key"] for s in self.doc(p)["segments"]]
+            p.wait_for_timeout(500)
+            self.assertEqual(a, [s["items"][0]["_key"] for s in self.doc(p)["segments"]])
+            self.assertEqual([k.split("|")[1] for k in a], [f"{s['items'][0]['h']:.2f}" for s in self.doc(p)["segments"]])
+
+    def test_a_picture_can_be_stretched(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.set_input_files("input[accept='image/*']", files=[self.photo()])
+            p.wait_for_function("(JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0].items[0] || {}).src > ''")
+            before = self.doc(p)["segments"][0]["items"][0]["w"]
+            h = p.locator(".handle.h-r").bounding_box()
+            p.mouse.move(h["x"] + 3, h["y"] + 3)
+            p.mouse.down()
+            p.mouse.move(h["x"] - 100, h["y"] + 3, steps=4)
+            p.mouse.up()
+            p.wait_for_timeout(600)
+            self.assertLess(self.doc(p)["segments"][0]["items"][0]["w"], before - 2)
+
+    def test_large_and_broken_pictures(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.set_input_files("input[accept='image/*']", files=[self.photo(6000, 4000)])
+            p.wait_for_function("(JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0].items[0] || {}).src > ''")
+            w = p.evaluate("""(async () => { const i = new Image(); i.src = JSON.parse(localStorage.getItem('merkelapp.draft')).segments[0].items[0].orig;
+                              await i.decode(); return i.width; })()""")
+            self.assertLessEqual(w, 2000)
+            p.set_input_files("input[accept='image/*']", files=[{"name": "x.heic", "mimeType": "image/heic", "buffer": b"nope"}])
+            p.wait_for_selector(".toast.error >> text=x.heic", timeout=3000)
+
+    def test_two_ptouch_files_at_once(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.set_input_files("input[accept='.lbx']", files=[{"name": n + ".lbx", "mimeType": "application/zip", "buffer": lbx_bytes(n)} for n in ("En", "To")])
+            p.wait_for_selector(".toast >> text=Importert: To.lbx")
+            self.assertEqual(self.texts(p), [["En"], ["To"]])
+
+    def test_removing_an_earlier_label_keeps_the_current(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            for i, t in enumerate(("A", "B", "C", "D")):
+                if i:
+                    p.click(".add-seg")
+                p.keyboard.type(t)
+            p.click(".thumb >> nth=2")
+            p.click(".thumb >> nth=0", button="right")
+            p.click(".menu >> text=Fjern etiketten")
+            self.assertIn("C", p.inner_text(".thumb.cur"))
+
+    def test_label_length_stays_sane(self):
+        with Server(tape=12) as srv:
+            p = self.open(srv)
+            p.keyboard.type("Hei")
+            p.keyboard.press("Escape")
+            p.click(".stage", position={"x": 5, "y": 5})
+            for typed, want in (("-5", 5), ("99999", 1000)):
+                p.fill(".inspector input[type=number]", typed)
+                p.keyboard.press("Tab")
+                self.assertEqual(self.doc(p)["segments"][0]["length"], want)
+
+
+def lbx_bytes(text):
+    import tempfile
+    from merkelapp.ptouch import lbx
+    from merkelapp.ptouch.model import Box, Label, TextObject
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "a.lbx"
+        lbx.save(Label(tape_mm=12, objects=[TextObject(box=Box(6, 4, 40, 20), text=text)]), path)
+        return path.read_bytes()
+
 
 if __name__ == "__main__":
     unittest.main()

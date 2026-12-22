@@ -1,5 +1,31 @@
 // Label documents: model, layout rules and SVG. All lengths in mm, font sizes in pt.
 // The SVG produced here is what the editor shows AND what the server prints (resvg, 180 dpi).
+//
+// The functions that change a segment or an element ("mutates") work on the object they are given. The app always hands
+// them a clone, because the undo history and the memos in app.js rely on old documents staying as they were.
+
+/**
+ * @typedef {Object} Doc        a row of labels, printed as one job
+ * @property {number} tape      tape width, key in TAPES (4 = 3.5 mm)
+ * @property {Segment[]} segments
+ * @property {boolean[]} cuts   cuts[i]: cut between label i and i + 1 (else they hang together)
+ *
+ * @typedef {Object} Segment    one label
+ * @property {?number} length   fixed length, or null = as long as the content
+ * @property {Item[]} items     elements, drawn in this order
+ *
+ * @typedef {Object} Item       an element; x, y, w, h is its box from the top left corner of the tape
+ * @property {string} id        unique in the document
+ * @property {'text'|'symbol'|'icon'|'qr'|'barcode'|'image'|'frame'} type
+ *   text     text, font, size, bold, italic, underline, align, valign, autoSize, autoWidth, runs (see "rich text")
+ *   symbol   char (an emoji, printed with the black/white Noto Emoji)
+ *   icon     ref, nodes [[tag, attributes], …], stroke, weight, viewBox
+ *   qr       data
+ *   barcode  data, showText, module (print dots per bar)
+ *   image    orig (as chosen), src (black/white in print size, made from orig), ratio (w / h), threshold, dither,
+ *            _key (the settings src was made with, see imageKey)
+ *   frame    stroke, radius, autoFit (follows the content)
+ */
 
 export const DOT = 25.4 / 180;            // one print dot in mm
 export const PT = 25.4 / 72;              // one point in mm
@@ -10,33 +36,38 @@ export const GAP = 1.0;                   // gap between elements placed side by
 export const MIN_LENGTH = 6;
 
 export let TAPES = {};                    // key -> {width, margin, printable, name}
+/** @param list the tapes from /api/info. Must be called before anything else here. */
 export function setTapes(list) { TAPES = Object.fromEntries(list.map(t => [t.key, t])); }
 
 let nextId = 1;
 export const uid = () => Date.now().toString(36) + (nextId++).toString(36);
 export const clone = o => JSON.parse(JSON.stringify(o));
+const isCode = t => t === 'qr' || t === 'barcode';
 const snapDot = v => Math.round(v / DOT) * DOT;
 
 // ---------------------------------------------------------------- fonts (the server's font files)
 
+const RETRY_MS = 5000;                    // a font or code that could not be fetched is asked for again after this time
 const loaded = new Map();                 // "family|b|i" -> Promise
 let onFontLoaded = () => {};
+/** fn is called when a font has arrived: text widths have changed. */
 export function setFontListener(fn) { onFontLoaded = fn; }
 
+/** Load a font from the server. Resolves to true, or false when it could not be fetched. */
 export function ensureFont(family, bold = false, italic = false) {
   const key = `${family}|${bold ? 1 : 0}|${italic ? 1 : 0}`;
   if (loaded.has(key)) return loaded.get(key);
   const url = `/api/font?family=${encodeURIComponent(family)}&bold=${bold}&italic=${italic}`;
   const face = new FontFace(family, `url(${url})`, { weight: bold ? '700' : '400', style: italic ? 'italic' : 'normal' });
   const p = face.load().then(f => { document.fonts.add(f); measureCache.clear(); onFontLoaded(); return true; })
-    .catch(() => false);
+    .catch(() => { setTimeout(() => loaded.delete(key), RETRY_MS); return false; });
   loaded.set(key, p);
   return p;
 }
 
 const measureCache = new Map();
 const ctx = document.createElement('canvas').getContext('2d');
-// width in mm of `text` at `sizePt`
+/** Width in mm of `text` at `sizePt`. Until the font has arrived this is the width in a fallback font. */
 export function textWidth(text, family, sizePt, bold, italic) {
   const key = [text, family, sizePt, bold, italic].join('\u0001');
   let w = measureCache.get(key);
@@ -51,24 +82,42 @@ export function textWidth(text, family, sizePt, bold, italic) {
 
 // ---------------------------------------------------------------- codes (modules from the server)
 
-const codes = new Map();                  // "qr|data" -> {size, rows} | {modules} | {error}
+const codes = new Map();                  // "qr|data" -> see codeFor
 let onCode = () => {};
+/** fn is called when a code has arrived: labels that hold it must be laid out again. */
 export function setCodeListener(fn) { onCode = fn; }
+
+/**
+ * The modules of a code, fetched from the server the first time.
+ * @param {'qr'|'code128'} kind
+ * @returns {{size, rows}|{modules}|{pending, promise}|{error, retryAt}} QR | Code 128 | on its way | cannot be made.
+ *   retryAt: only when there was no contact with the server.
+ */
 export function codeFor(kind, data) {
-  if (!data) return { error: 'Tom' };
-  const key = kind + '|' + data;
-  if (!codes.has(key)) {
-    codes.set(key, { pending: true });
-    fetch(`/api/barcode?kind=${kind === 'qr' ? 'qr' : 'code128'}&data=${encodeURIComponent(data)}`)
+  if (!data) return { error: 'Koden er tom.' };
+  const key = kind + '|' + data, hit = codes.get(key);
+  if (!hit || Date.now() > hit.retryAt) {
+    const promise = fetch(`/api/barcode?kind=${kind}&data=${encodeURIComponent(data)}`)
       .then(async r => codes.set(key, r.ok ? await r.json() : { error: (await r.json()).detail }))
-      .catch(e => codes.set(key, { error: String(e) }))
-      .finally(() => onCode());
+      .catch(() => codes.set(key, { error: 'Fikk ikke laget koden: ingen kontakt med serveren.', retryAt: Date.now() + RETRY_MS }))
+      .then(() => onCode());
+    codes.set(key, { pending: true, promise });
   }
   return codes.get(key);
 }
 
+/** The codes in these labels, as codeFor gives them. */
+export const codesOf = segs => segs.flatMap(s => s.items.filter(i => isCode(i.type)).map(i => codeFor(i.type === 'qr' ? 'qr' : 'code128', i.data)));
+
+/** Wait until all codes have arrived. Returns the first error message, or null. Without this a placeholder is drawn. */
+export async function codesReady(segs) {
+  await Promise.all(codesOf(segs).map(c => c.promise));
+  return codesOf(segs).find(c => c.error)?.error || null;
+}
+
 // ---------------------------------------------------------------- creating elements
 
+/** A row with one empty label. */
 export function newDoc(tape) { return { tape, segments: [newSegment(tape)], cuts: [] }; }
 export function newSegment(tape, withText = true) {
   const s = { length: null, items: [] };
@@ -77,7 +126,7 @@ export function newSegment(tape, withText = true) {
 }
 
 export const CODE_GAP = 2.6;             // free space next to QR codes and barcodes (quiet zone, print check)
-const isCode = t => t === 'qr' || t === 'barcode';
+/** Where the next element goes: to the right of the content, with room for a code's quiet zone. */
 export function freeX(seg, type = null) {
   const items = seg.items.filter(i => i.type !== 'frame');
   if (!items.length) return MARGIN;
@@ -85,6 +134,7 @@ export function freeX(seg, type = null) {
   return last.x + last.w + (isCode(type) || isCode(last.type) ? CODE_GAP : GAP);
 }
 
+/** A new element of a type, placed after the content of `seg` (which is not changed). `props` override the defaults. */
 export function newItem(type, tape, seg, props = {}) {
   const t = TAPES[tape];
   const base = { id: uid(), type, x: freeX(seg, type), y: t.margin, w: 10, h: t.printable };
@@ -101,17 +151,20 @@ export function newItem(type, tape, seg, props = {}) {
 
 // ---------------------------------------------------------------- layout
 
+/** Right edge of the content (frames do not count). */
 export function contentEnd(seg) {
   const ends = seg.items.filter(i => i.type !== 'frame').map(i => i.x + i.w + (isCode(i.type) ? CODE_GAP - MARGIN : 0));
   return ends.length ? Math.max(...ends) : MARGIN;
 }
 export const EMPTY_LENGTH = 30;          // an empty label is shown this long (room to start typing)
+/** Length of the label on the tape. */
 export function segLength(seg) {
   if (seg.length) return seg.length;
   if (seg.items.every(i => i.type === 'text' && !(i.text || '').trim())) return EMPTY_LENGTH;
   const fr = seg.items.filter(i => i.type === 'frame').map(i => i.x + i.w + 1);
   return Math.max(MIN_LENGTH, contentEnd(seg) + MARGIN, ...fr);
 }
+/** Lines of a text without empty ones at the end. */
 export const lines = text => (text || '').replace(/\n+$/, '').split('\n');
 
 // ---------------------------------------------------------------- rich text
@@ -119,9 +172,12 @@ export const lines = text => (text || '').replace(/\n+$/, '').split('\n');
 // that together spell `text`. Overrides are stored only where they differ from the base; without any, `runs` is absent.
 
 export const STYLE_KEYS = ['font', 'size', 'bold', 'italic', 'underline'];
+/** The runs of a text; one without a style of its own when the text has none. Joined they spell `text`. */
 export const runsOf = it => (it.runs && it.runs.length ? it.runs : [{ text: it.text || '' }]);
+/** All style keys of a run: its own, else those of the element. */
 export const effStyle = (it, r) => Object.fromEntries(STYLE_KEYS.map(k => [k, r[k] ?? it[k]]));
 
+/** Clean up after a change of runs: join equal neighbours, drop what equals the base style, set `text`. Mutates. */
 export function normRuns(it) {
   const out = [];
   for (const r of runsOf(it)) {
@@ -136,6 +192,7 @@ export function normRuns(it) {
   return it;
 }
 
+// the same runs with a border at text position `pos`
 function splitRuns(runs, pos) {
   const out = []; let i = 0;
   for (const r of runs) {
@@ -148,7 +205,7 @@ function splitRuns(runs, pos) {
 }
 const overrides = r => Object.fromEntries(STYLE_KEYS.filter(k => r[k] !== undefined).map(k => [k, r[k]]));
 
-// replace text[start, end) with str; the new text takes the style of the character before (or `style` on top)
+/** Replace text[start, end) with str; the new text takes the style of the character before (or `style` on top). Mutates. */
 export function spliceText(it, start, end, str, style = null) {
   const runs = splitRuns(splitRuns(runsOf(it), start), end);
   const out = []; let pos = 0, inherit = null, at = -1;
@@ -164,7 +221,7 @@ export function spliceText(it, start, end, str, style = null) {
   return normRuns(it);
 }
 
-// set style keys for text[start, end); the whole text (or start == null) changes the base style
+/** Set style keys for text[start, end); the whole text (or start == null) changes the base style. Mutates. */
 export function styleRange(it, start, end, patch) {
   const len = (it.text || '').length;
   if (start == null || (start <= 0 && end >= len) || start >= end) {
@@ -180,7 +237,7 @@ export function styleRange(it, start, end, patch) {
   return normRuns(it);
 }
 
-// style of text[start, end): value per key, or null where it is mixed
+/** Style of text[start, end): value per key, or null where it is mixed. */
 export function rangeStyle(it, start = null, end = null) {
   const len = (it.text || '').length;
   if (start == null) { start = 0; end = len; }
@@ -198,11 +255,12 @@ export function rangeStyle(it, start = null, end = null) {
   return first ? effStyle(it, {}) : out;
 }
 
+/** Multiply the sizes that parts of the text have of their own (not the base size). Mutates. */
 export function scaleSizes(it, k) {
   if (it.runs) for (const r of it.runs) if (r.size) r.size = Math.max(3, Math.round(r.size * k * 2) / 2);
 }
 
-// the displayed lines, each a list of {text, st} pieces (st = effective style); trailing empty lines are dropped
+/** The displayed lines, each a list of {text, st} pieces (st = effective style); trailing empty lines are dropped. */
 export function lineRuns(it) {
   const n = lines(it.text).length, out = [[]];
   for (const r of runsOf(it)) {
@@ -215,6 +273,7 @@ export function lineRuns(it) {
   }
   return out.slice(0, n).map(l => (l.length ? l : [{ text: '', st: effStyle(it, {}) }]));
 }
+/** Height of each displayed line in mm: the largest text on it decides. */
 export const lineHeights = it => lineRuns(it).map(l => Math.max(...l.map(p => p.st.size)) * PT * LINE);
 const lineWidth = l => l.reduce((a, p) => a + textWidth(p.text, p.st.font, p.st.size, p.st.bold, p.st.italic), 0);
 
@@ -243,10 +302,13 @@ function wantedWidth(it, tape) {
   return null;
 }
 
+/** Font size (pt) at which an emoji fills its box. */
 export const symbolSize = it => it.h / PT * 0.9;
 
-// Re-apply the automatic rules: font size from the number of lines, widths from content, elements to the right
-// move along, frames around the content. Mutates seg.
+/**
+ * Re-apply the automatic rules: font size from the number of lines, widths from content, elements to the right move
+ * along, frames around the content. Mutates seg. Needed after every change, and when a font or code has arrived.
+ */
 export function layout(seg, tape) {
   const t = TAPES[tape];
   const items = seg.items.filter(i => i.type !== 'frame').sort((a, b) => a.x - b.x);
@@ -280,6 +342,7 @@ export function layout(seg, tape) {
   return seg;
 }
 
+/** "Ordne automatisk": the elements one after the other, in the middle of the tape. Mutates. */
 export function arrange(seg, tape) {
   const t = TAPES[tape];
   let x = MARGIN, prev = null;
@@ -291,7 +354,7 @@ export function arrange(seg, tape) {
   return layout(seg, tape);
 }
 
-// Different tape: everything scales with the printable height.
+/** Different tape: everything scales with the printable height. Mutates doc. */
 export function convertTape(doc, to) {
   const from = doc.tape;
   if (from === to || !TAPES[from] || !TAPES[to]) { doc.tape = to; return doc; }
@@ -310,6 +373,7 @@ export function convertTape(doc, to) {
   return doc;
 }
 
+/** Nothing on it but empty text. */
 export function isEmpty(seg) {
   return seg.items.every(i => i.type === 'text' && !(i.text || '').trim());
 }
@@ -321,18 +385,19 @@ const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 const safeSrc = s => (typeof s === 'string' && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(s) ? s : null);
 const n = v => (Math.round(v * 1000) / 1000).toString();
 
-// top of the text block inside the element's box (vertical alignment)
+/** Top of the text block inside the element's box (vertical alignment). */
 export function textTop(it, total = lineHeights(it).reduce((a, b) => a + b, 0)) {
   return it.valign === 'top' ? it.y : it.valign === 'bottom' ? it.y + it.h - total : it.y + it.h / 2 - total / 2;
 }
 
-// place an element at the top / middle / bottom of the printable band
+/** Place an element at the top / middle / bottom of the printable band. Mutates. */
 export function placeV(it, tape, where) {
   const t = TAPES[tape];
   it.y = where === 'top' ? t.margin : where === 'bottom' ? t.margin + t.printable - it.h : t.margin + (t.printable - it.h) / 2;
   if (it.type === 'qr' || it.type === 'barcode') it.y = snapDot(it.y);
 }
 
+// one <text> with a <tspan> per line, and inside it one per run; only what differs from the base style is written
 function textSvg(it, ink) {
   const ls = lineRuns(it), hs = lineHeights(it), total = hs.reduce((a, b) => a + b, 0);
   const [x, anchor] = it.align === 'center' ? [it.x + it.w / 2, 'middle'] : it.align === 'right' ? [it.x + it.w, 'end'] : [it.x, 'start'];
@@ -356,6 +421,7 @@ function textSvg(it, ink) {
     ` font-style="${it.italic ? 'italic' : 'normal'}" text-anchor="${anchor}" fill="${ink}">${spans}</text>`;
 }
 
+// Codes are one path of horizontal bars: neighbouring modules are drawn as one, so no gap can appear between them.
 function qrSvg(it, ink) {
   const c = codeFor('qr', it.data);
   if (!c.rows) return placeholder(it, c.error ? '!' : '…');
@@ -372,6 +438,7 @@ function qrSvg(it, ink) {
   return `<path d="${d}" fill="${ink}" shape-rendering="crispEdges"/>`;
 }
 
+// the number under the bars takes a quarter of the height, at most 3.2 mm (checkItems must use the same)
 function barcodeSvg(it, ink) {
   const c = codeFor('code128', it.data);
   if (!c.modules) return placeholder(it, c.error ? '!' : '…');
@@ -390,6 +457,7 @@ function barcodeSvg(it, ink) {
   return out;
 }
 
+// drawn for what is not there yet or cannot be made. The app does not print while a code is missing (codesReady).
 function placeholder(it, mark) {
   return `<rect x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" fill="none" stroke="#c33"` +
     ` stroke-width="0.2" stroke-dasharray="0.6 0.4"/><text x="${n(it.x + it.w / 2)}" y="${n(it.y + it.h / 2 + 1)}"` +
@@ -407,7 +475,7 @@ export function iconBody(nodes, stroke, ink, weight = 2) {
   const paint = stroke ? `fill="none" stroke="${ink}" stroke-width="${n(weight)}" stroke-linecap="round" stroke-linejoin="round"` : `fill="${ink}"`;
   return `<g ${paint}>${body}</g>`;
 }
-// SVG code (e.g. "Copy SVG" on lucide.dev) -> {nodes, stroke, weight, viewBox, ref}, or null when it is not an icon
+/** SVG code (e.g. "Copy SVG" on lucide.dev) -> {nodes, stroke, weight, viewBox, ref}, or null when it is not an icon. */
 export function parseSvgIcon(text) {
   const src = (text || '').trim();
   if (!/^(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(src)) return null;
@@ -470,7 +538,11 @@ function itemSvg(it, ink) {
   return '';
 }
 
-// opts: {print: true} = black on white for the printer; else tape/ink colours; hide = id not drawn (being typed)
+/**
+ * The label as SVG text.
+ * @param opts {print: true} = black on white for the printer, else {bg, ink} = tape and text colour;
+ *             hide = id of an element that is not drawn (the text being typed has its own editor on top)
+ */
 export function segmentSvg(seg, tape, opts = {}) {
   const t = TAPES[tape], L = segLength(seg), W = t.width;
   const ink = opts.print ? '#000' : (opts.ink || '#111');
@@ -482,7 +554,7 @@ export function segmentSvg(seg, tape, opts = {}) {
     `<rect width="${n(L)}" height="${n(W)}" fill="${bg}"/>${body}</svg>`;
 }
 
-// what the print check needs to know about each element
+/** What the print check (checks.py) needs to know about each element. */
 export function checkItems(seg) {
   return seg.items.map(it => {
     const o = { id: it.id, kind: it.type, x: it.x, y: it.y, w: it.w, h: it.h };
@@ -500,19 +572,43 @@ export function checkItems(seg) {
 
 // ---------------------------------------------------------------- images: black/white like the printer
 
-export function loadImageFile(file) {
-  return new Promise((res, rej) => {
+const MAX_SIDE = 2000, MIN_SIDE = 256;    // px; the print head has 128 dots, so nothing is lost in the print
+
+const decodeImage = src => new Promise((res, rej) => {
+  const i = new Image();
+  i.onload = () => (i.width && i.height ? res(i) : rej(new Error('Bildet har ingen størrelse.')));
+  i.onerror = () => rej(new Error('Bildeformatet kan ikke leses her. Prøv JPEG eller PNG.'));
+  i.src = src;
+});
+
+/**
+ * A picture file -> {orig: data URL, ratio}. Photos are made smaller first: the document with its pictures is kept in
+ * the undo history and in the browser's storage, and is sent along with every print. Rejects with a message for the user.
+ */
+export async function loadImageFile(file) {
+  const src = await new Promise((res, rej) => {
     const r = new FileReader();
     r.onload = () => res(r.result);
-    r.onerror = rej;
+    r.onerror = () => rej(new Error('Filen kan ikke leses.'));
     r.readAsDataURL(file);
   });
+  const img = await decodeImage(src), ratio = img.width / img.height;
+  const k = Math.max(MAX_SIDE / Math.max(img.width, img.height), MIN_SIDE / Math.min(img.width, img.height));
+  if (k >= 1) return { orig: src, ratio };
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);          // JPEG has no transparency
+  g.drawImage(img, 0, 0, c.width, c.height);
+  return { orig: c.toDataURL('image/jpeg', 0.92), ratio };
 }
 
+/** The settings that decide how an image is printed. It must be processed again when this differs from it._key. */
+export const imageKey = it => `${it.w.toFixed(2)}|${it.h.toFixed(2)}|${it.threshold}|${it.dither}`;
+
+/** Make `src` from `orig`: one pixel per print dot, black or transparent. Mutates it. */
 export async function processImage(it) {
   if (!it.orig) return it;
-  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = it.orig; });
-  it.ratio = img.width / img.height;
+  const img = await decodeImage(it.orig);
   const w = Math.max(1, Math.round(it.w / DOT)), h = Math.max(1, Math.round(it.h / DOT));
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d');
@@ -534,5 +630,6 @@ export async function processImage(it) {
   for (let i = 0; i < w * h; i++) { const v = lum[i] < 128 ? 0 : 255; p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = v; p[i * 4 + 3] = v ? 0 : 255; }
   g.putImageData(d, 0, 0);
   it.src = c.toDataURL('image/png');
+  it._key = imageKey(it);
   return it;
 }

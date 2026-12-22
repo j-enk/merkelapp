@@ -1,4 +1,6 @@
-"""Built-in templates: a few Norwegian ones."""
+"""Built-in templates: a few Norwegian ones, as documents (format: see convert.py).
+
+Widths of texts are not known here: the browser sets them when it lays the label out."""
 from __future__ import annotations
 
 from functools import lru_cache
@@ -7,6 +9,7 @@ from .tapes import tape_info
 
 
 def _text(text, x, tape, size=None, bold=False, autosize=True, align="left"):
+    """A text element at x mm; the height of the tape is filled unless a size is given with autosize off."""
     t = tape_info(tape)
     return {"id": f"t{x}", "type": "text", "x": x, "y": t["margin"], "w": 10, "h": t["printable"], "text": text,
             "font": "Liberation Sans", "size": size or 12, "bold": bold, "italic": False, "underline": False,
@@ -14,12 +17,14 @@ def _text(text, x, tape, size=None, bold=False, autosize=True, align="left"):
 
 
 def _qr(data, x, tape):
+    """A QR code as high as the tape allows."""
     t = tape_info(tape)
     return {"id": f"q{x}", "type": "qr", "x": x, "y": t["margin"], "w": t["printable"], "h": t["printable"],
             "data": data}
 
 
 def _doc(tape, *items, length=None):
+    """A document with one label."""
     return {"tape": tape, "segments": [{"length": length, "items": list(items)}], "cuts": []}
 
 
@@ -34,6 +39,7 @@ OWN = [
 
 @lru_cache(maxsize=1)
 def builtin_templates() -> list[dict]:
+    """[{id, title, tape, builtin, doc}]. The list is shared: do not change it."""
     out = [{"id": f"b-{tid}", "title": title, "tape": tape, "builtin": True, "doc": make()}
            for tid, title, tape, make in OWN]
     return out
