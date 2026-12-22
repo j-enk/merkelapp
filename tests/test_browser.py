@@ -44,6 +44,126 @@ class BrowserTest(unittest.TestCase):
         page.wait_for_function("document.querySelector('.printer.ok') !== null")
         return page
 
+    def open_phone(self, srv, width=390, height=760):
+        ctx = self.browser.new_context(viewport={"width": width, "height": height}, is_mobile=True, has_touch=True)
+        self.addCleanup(ctx.close)
+        self.errors = []
+        p = ctx.new_page()
+        p.on("pageerror", lambda e: self.errors.append(str(e)))
+        p.goto(srv.url)
+        p.wait_for_selector(".printer.ok")
+        return p
+
+    def outside(self, page):
+        """Buttons and fields of the page that stick out of the screen (the row of labels may scroll)."""
+        return page.evaluate("""() => [...document.querySelectorAll('.app button, .app input, .app select')].filter(e => {
+            const r = e.getBoundingClientRect();
+            return r.width && !e.closest('.row-scroll') && (r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1);
+          }).map(e => e.title || e.textContent || e.className)
+          .concat(document.documentElement.scrollWidth > innerWidth ? ['the page is wider than the screen'] : [])""")
+
+    def test_phone_everything_fits_and_the_label_stays_put(self):
+        for size in ((390, 760), (360, 600), (800, 360)):
+            with self.subTest(size=size), Server(tape=24, colour="yellow") as srv:
+                p = self.open_phone(srv, *size)
+                p.keyboard.type("Hylle")
+                p.keyboard.press("Escape")
+                heights = {p.evaluate("document.querySelector('.stage').clientHeight")}
+                self.assertEqual(self.outside(p), [])
+                for kind in ("QR-kode", "Ramme", "Tekst"):
+                    p.tap(f".toolbar >> text={kind}")
+                    if kind == "Tekst":
+                        p.keyboard.type("A1")
+                        p.keyboard.press("Escape")
+                        p.locator(".hit-text").first.dispatch_event("pointerdown")
+                    p.wait_for_selector(".inspector .danger")
+                    self.assertEqual(self.outside(p), [], kind)
+                    heights.add(p.evaluate("document.querySelector('.stage').clientHeight"))
+                self.assertLessEqual(max(heights) - min(heights), 1)
+                p.close()
+
+    def test_phone_print_options_history_and_menus(self):
+        with Server(tape=24) as srv:
+            p = self.open_phone(srv)
+            p.keyboard.type("Hylle")
+            p.tap("[title='Valg for utskriften']")
+            p.tap("[title=Flere]")
+            self.assertIn("2 etiketter", p.inner_text(".bottom .primary"))
+            r = p.locator(".bottom .primary").bounding_box()
+            p.touchscreen.tap(r["x"] + r["width"] / 2, r["y"] + 10)        # only closes the menu
+            p.wait_for_selector(".print-options", state="detached")
+            p.wait_for_timeout(300)
+            self.assertEqual(p.locator(".toast").count(), 0)
+            p.tap(".bottom .primary")
+            p.wait_for_selector(".toast.ok")
+            p.tap("[title=Meny]")
+            p.tap(".menu >> text=Start på nytt")
+            self.assertFalse(p.is_visible(".library"))
+            p.tap("[title='Historikk og maler']")
+            p.tap(".library .entry .meta")
+            p.wait_for_selector(".library", state="hidden")
+            p.wait_for_selector(".hit-text")
+            self.assertEqual(self.texts(p), [["Hylle"]])
+            p.tap("[title='Valg for etiketten']")
+            p.tap(".menu >> text=Dupliser")
+            self.assertEqual(self.texts(p), [["Hylle"], ["Hylle"]])
+
+    def test_phone_keyboard_composes_words(self):
+        with Server(tape=24) as srv:
+            p = self.open_phone(srv)
+            ime = p.context.new_cdp_session(p)
+
+            def compose(word):
+                for i in range(1, len(word) + 1):
+                    ime.send("Input.imeSetComposition", {"text": word[:i], "selectionStart": i, "selectionEnd": i})
+
+            p.tap(".paper")                                      # an empty label: one tap is enough
+            p.wait_for_selector(".inline:focus")
+            p.set_viewport_size({"width": 390, "height": 430})   # the keyboard is up
+            p.wait_for_selector(".bottom", state="hidden")
+            self.assertEqual(self.outside(p), [])
+            compose("Boks")
+            p.wait_for_function("localStorage.getItem('merkelapp.draft').includes('Boks')")     # before the word is done
+            ime.send("Input.insertText", {"text": "Boks"})
+            p.keyboard.press("Enter")
+            compose("Hylle")
+            ime.send("Input.insertText", {"text": "Hylle"})
+            p.keyboard.type(" A1")
+            p.keyboard.press("Backspace")
+            self.assertEqual(self.texts(p), [["Boks\nHylle A"]])
+            compose("99")                                        # finished by a tap somewhere else
+            p.touchscreen.tap(30, 240)
+            p.wait_for_selector(".inline", state="detached")
+            self.assertEqual(self.texts(p), [["Boks\nHylle A99"]])
+            p.set_viewport_size({"width": 390, "height": 760})
+            p.wait_for_selector(".bottom .primary:enabled")
+
+    def test_phone_editing_takes_the_focus_during_the_tap(self):
+        # iPhones open the keyboard only then
+        with Server(tape=24) as srv:
+            p = self.open_phone(srv)
+            p.keyboard.type("Hylle")
+            p.touchscreen.tap(20, 400)
+            p.evaluate("addEventListener('click', () => { window.F = document.activeElement.className; })")
+            for button in (".toolbar >> text=Tekst", ".add-seg"):
+                p.tap(button)
+                self.assertEqual(p.evaluate("F"), "kb-hold", button)
+                p.wait_for_selector(".inline:focus")
+
+    def test_phone_handles_can_be_hit_with_a_finger(self):
+        with Server(tape=24) as srv:
+            p = self.open_phone(srv)
+            p.tap(".toolbar >> text=QR-kode")
+            p.wait_for_selector(".handle.h-br")
+            before = self.doc(p)["segments"][0]["items"][0]["w"]
+            r = p.locator(".handle.h-br").bounding_box()
+            x, y = r["x"] + r["width"] / 2 + 12, r["y"] + r["height"] / 2 + 12      # beside the visible handle
+            p.mouse.move(x, y)
+            p.mouse.down()
+            p.mouse.move(x - 40, y - 40, steps=4)
+            p.mouse.up()
+            self.assertLess(self.doc(p)["segments"][0]["items"][0]["w"], before - 1)
+
     def doc(self, page):
         return json.loads(page.evaluate("localStorage.getItem('merkelapp.draft')"))
 

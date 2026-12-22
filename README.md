@@ -11,6 +11,10 @@ Laget for PT-P700/P750W-klassen og alle TZe-bredder fra 3,5 til 24 mm.
 
 ![Hovedvisningen: rad med tre etiketter, og en etikett med tekst og QR-kode på gul tape](docs/images/hovedvisning.png)
 
+På mobil er alt samlet for tommelen. Historikk og maler ligger bak klokka øverst:
+
+![Mobilvisningen: etikett med QR-kode, formatering av tekst, og ikonvelgeren](docs/images/mobil.png)
+
 <details>
 <summary>Flere skjermbilder</summary>
 
