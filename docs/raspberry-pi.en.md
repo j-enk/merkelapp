@@ -142,6 +142,94 @@ cd ~/dev/merkelapp && git pull && .venv/bin/pip install -e .
 sudo systemctl restart merkelapp
 ```
 
+### Automatically every night (suggestion, optional)
+
+The Pi can fetch the latest from `main` by itself, between 04:00 and 04:30. If there is something new, it is installed
+and Merkelapp restarts. If it does not answer afterwards, the Pi goes back to the previous version and does not try the
+same one again. If the Pi was off at night, it updates when it starts. Nothing has to be opened in the router.
+
+Merkelapp must be set up to start automatically (step 5). Paste all of this:
+
+```sh
+sudo apt install -y curl
+sudo tee /usr/local/bin/merkelapp-update >/dev/null <<'EOF'
+#!/bin/bash
+# Fetches the latest from main. If Merkelapp does not start afterwards, it goes back to the previous version.
+me=$1
+dir=$(getent passwd "$me" | cut -d: -f6)/dev/merkelapp
+cd "$dir" || exit 1
+as_me() { runuser -u "$me" -- env HOME="${dir%/dev/merkelapp}" "$@"; }
+install() { as_me .venv/bin/pip install -q --disable-pip-version-check -e .; }      # get what Merkelapp needs
+start() {      # restart and wait until Merkelapp answers
+    systemctl restart merkelapp &&
+        curl -fsS -o /dev/null --retry 20 --retry-delay 3 --retry-connrefused http://127.0.0.1:8765/api/info
+}
+
+old=$(as_me git rev-parse HEAD)
+as_me git fetch -q origin main || exit 1
+new=$(as_me git rev-parse FETCH_HEAD)
+[ "$old" = "$new" ] && exit 0
+[ "$new" = "$(cat .git/did-not-work 2>/dev/null)" ] && exit 0      # did not work last time
+as_me git merge -q --ff-only "$new" || exit 1                       # stops if you have changed files yourself
+if ! install; then
+    echo "Could not install ${new:0:7}. Trying again next night."
+    as_me git reset -q --keep "$old"
+    exit 1
+fi
+if start; then
+    echo "Merkelapp updated to ${new:0:7}"
+else
+    echo "${new:0:7} did not work. Going back to ${old:0:7}"
+    echo "$new" > .git/did-not-work
+    as_me git reset -q --keep "$old"
+    install
+    start
+    exit 1
+fi
+EOF
+sudo chmod 755 /usr/local/bin/merkelapp-update
+
+sudo tee /etc/systemd/system/merkelapp-update.service >/dev/null <<EOF
+[Unit]
+Description=Update Merkelapp
+After=network-online.target merkelapp.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/merkelapp-update $USER
+EOF
+
+sudo tee /etc/systemd/system/merkelapp-update.timer >/dev/null <<'EOF'
+[Unit]
+Description=Update Merkelapp every night
+
+[Timer]
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now merkelapp-update.timer
+```
+
+Try it right away, and see how it went:
+
+```sh
+sudo systemctl start merkelapp-update
+journalctl -u merkelapp-update -n 20        # no message from the script = nothing new
+```
+
+Turn it off with `sudo systemctl disable --now merkelapp-update.timer`.
+
+- **Everything merged into `main` reaches the Pi the next night.** Use two-factor sign-in on the GitHub account, and
+  merge only what you want in use.
+- It checks that Merkelapp starts, not that the print comes out right.
+- The Pi itself (`apt`) and the USB rule from step 3 are not updated.
+
 ## Fonts
 
 - **Google Fonts:** fonts added with «Flere fonter fra Google …» are downloaded on the Pi and work right away.
@@ -249,6 +337,7 @@ to the Pi with USB, `sudo lpinfo -v` shows the address for `-v`.
 
 - A complete installation on an actual Pi. This guide is put together from how Merkelapp runs on an ordinary Linux
   PC.
+- The nightly update on an actual Pi. The script was tried on a Linux machine with a stand-in for `systemctl`.
 - Printing to an actual CLP-325W. The driver name comes from Ubuntu's package for 64-bit ARM.
 
 Checked: `resvg-py` and `zxing-cpp` have prebuilt packages for 64-bit Pi (`aarch64`) on PyPI.
