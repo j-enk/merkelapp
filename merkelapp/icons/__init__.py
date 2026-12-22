@@ -66,6 +66,7 @@ POPULAR = [
 
 @lru_cache(maxsize=None)
 def load(name: str) -> dict:
+    """A collection: {"title", "version", "stroke", "icons": {name: [nodes, tags]}}."""
     if name not in SETS:
         raise KeyError(name)
     with gzip.open(HERE / f"{name}.json.gz", "rt", encoding="utf-8") as f:
@@ -73,6 +74,7 @@ def load(name: str) -> dict:
 
 
 def sets() -> list[dict]:
+    """The collections, without their icons."""
     return [{"name": s, "title": load(s)["title"], "count": len(load(s)["icons"]), "stroke": load(s)["stroke"],
              "version": load(s)["version"]} for s in SETS]
 
@@ -86,6 +88,7 @@ def get(ref: str) -> dict:
 
 
 def _alternatives(word: str) -> list[str]:
+    """The search word plus English words for it, when it is (the beginning of) a Norwegian one."""
     alts = [word]
     for no, en in NO.items():
         if no.startswith(word) if len(word) >= 3 else no == word:
@@ -94,6 +97,7 @@ def _alternatives(word: str) -> list[str]:
 
 
 def _score(name: str, tags: list[str], alts: list[str]) -> int:
+    """How well an icon matches one search word: 0 = not at all, 100 = its exact name."""
     parts = name.split("-")
     best = 0
     for a in alts:
@@ -113,6 +117,8 @@ def _score(name: str, tags: list[str], alts: list[str]) -> int:
 
 
 def search(q: str = "", only: str | None = None, limit: int = 240) -> list[dict]:
+    """Icons that match every word of q, best first. An exact name (mdi:home) gives that icon alone, an empty search
+    the common ones. only: name of one collection."""
     ref = q.strip().lower()
     if re.fullmatch(r"[a-z-]+:[a-z0-9-]+", ref) and ref.split(":")[0] in SETS \
             and ref.split(":")[1] in load(ref.split(":")[0])["icons"]:

@@ -1,7 +1,20 @@
+// The web app (Preact + htm, no build step). One document (see doc.js) is edited in App(); everything else is shown from it.
+//
+//   App            state, undo, keyboard, printing, and the page itself
+//   Canvas         the current label: selecting, dragging, resizing. RichEditor is the text editor on top of it
+//   Inspector      settings of the selected element, or of the label when nothing is selected
+//   Row, Library   the row of labels at the top; history and templates at the left
+//   dialogs        PrintPreview, BulkDialog (bulk.js does the work), SymbolPicker, FontPicker; ContextMenu
+//
+// How a change travels: change(fn) / changeDoc(fn) clone the newest document, let fn alter the clone, lay it out and store
+// it with setDoc (a step in the undo history, and the draft in localStorage). What follows from a change by itself, such as
+// a code that arrives, a picture in print size or the printer's tape, goes through amendDoc: no step of its own, or Ctrl+Z
+// would only undo that and it would come right back.
+
 import { html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from '../vendor/preact-htm.js';
 import * as D from './doc.js';
 import * as B from './bulk.js';
-import { getJSON, postJSON, del, Live } from './api.js';
+import { getJSON, postJSON, postFile, del, Live } from './api.js';
 
 // ---------------------------------------------------------------- tape colours (from the printer status)
 
@@ -18,15 +31,25 @@ const COLOUR_NO = {
   'matte silver': 'matt sølv', 'satin gold': 'satengull', 'satin silver': 'satengsølv',
   'fluorescent orange': 'neonoransje', 'fluorescent yellow': 'neongul', 'white (heat-shrink tube)': 'krympestrømpe',
 };
+/** Tape and text colour for the screen, from the printer status (null = white tape, black text). */
 const colours = st => {
   const bg = TAPE_CSS[st?.tape_colour] || '#ffffff', ink = INK_CSS[st?.text_colour] || '#111111';
   return { bg: bg === 'clear' ? '#eef1f4' : bg, ink, clear: bg === 'clear' };
 };
 
+/** Settings and draft in this browser. set() returns false when it could not be stored (full, or private mode). */
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('merkelapp.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('merkelapp.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
+  set(k, v) { try { localStorage.setItem('merkelapp.' + k, JSON.stringify(v)); return true; } catch { return false; } },
 };
+/** Keep the row for the next visit. With many pictures it may be too large: then without the originals, which are only
+    needed to change how dark a picture is. */
+function saveDraft(doc) {
+  if (LS.set('draft', doc)) return;
+  const small = D.clone(doc);
+  small.segments.forEach(s => s.items.forEach(i => { if (i.src) delete i.orig; }));
+  LS.set('draft', small);
+}
 
 // the print image of a label (server render, black/white 180 dpi), cached per SVG
 const pngCache = new Map();
@@ -41,16 +64,19 @@ function printPng(tape, svg) {
   return pngCache.get(key);
 }
 
+/** Tape use for people: "6,5 cm", "32 cm", "1,4 m". */
 const fmtTape = mm => { const cm = Math.round(mm / 10); return cm >= 100 ? `${(mm / 1000).toFixed(1).replace('.', ',')} m` : cm >= 10 ? `${cm} cm` : `${(mm / 10).toFixed(1).replace('.', ',')} cm`; };
 const TYPE_NAMES = { text: 'Tekst', symbol: 'Symbol', icon: 'Ikon', qr: 'QR-kode', barcode: 'Strekkode', image: 'Bilde', frame: 'Ramme' };
 const fmtTime = t => new Date(t * 1000).toLocaleString('nb-NO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 // ---------------------------------------------------------------- small pieces
 
+/** SVG text made by doc.js (which escapes everything that comes from a document). */
 function Svg({ svg, cls, style }) {
   return html`<div class=${cls} style=${style} dangerouslySetInnerHTML=${{ __html: svg }}></div>`;
 }
 
+/** Line icon of the user interface (not the icons that are printed). */
 function Icon({ name }) {
   const P = {
     text: 'M5 6h14M12 6v13M9 19h6', qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2', barcode: 'M4 5v14M7 5v14M9 5v14M12 5v14M15 5v14M17 5v14M20 5v14',
@@ -73,8 +99,6 @@ function Toasts({ toasts }) {
   return html`<div class="toasts">${toasts.map(t => html`<div class=${'toast ' + (t.kind || '')} key=${t.id}>${t.text}</div>`)}</div>`;
 }
 
-// ---------------------------------------------------------------- canvas
-
 // ---------------------------------------------------------------- text editor on the label
 // A contenteditable box showing the styled pieces (runs). Every edit is done on the model (beforeinput is cancelled)
 // and the box is redrawn from it, so the box can never hold anything the label cannot print.
@@ -88,12 +112,14 @@ const spanCss = (st, z) => `font-family:"${cssFont(st.font)}";font-size:${st.siz
   `font-weight:${st.bold ? 700 : 400};font-style:${st.italic ? 'italic' : 'normal'};text-decoration:${st.underline ? 'underline' : 'none'}`;
 const editorHtml = (it, z) => D.runsOf(it).map(r => `<span style='${spanCss(D.effStyle(it, r), z)}'>${escH(r.text)}</span>`).join('') + '<br>';
 
+// between a place in the box (node, offset) and a position in the text
 function textOffset(root, node, off) {
   const r = document.createRange();
   r.setStart(root, 0);
   try { r.setEnd(node, off); } catch { return 0; }
   return r.toString().length;
 }
+// the selection in the box as [start, end] in the text, or null when it is elsewhere
 function getSel(root) {
   const s = getSelection();
   if (!s.rangeCount || !root.contains(s.anchorNode)) return null;
@@ -105,12 +131,14 @@ function pointAt(root, pos) {
   for (let n; (n = w.nextNode());) { if (pos <= n.data.length) return [n, pos]; pos -= n.data.length; }
   return [root, Math.max(0, root.childNodes.length - 1)];
 }
+// select text[a, b), or put the caret at a. (App has a setSel of its own, for the selected element)
 function setSel(root, a, b = a) {
   const r = document.createRange();
   r.setStart(...pointAt(root, a)); r.setEnd(...pointAt(root, b));
   const s = getSelection(); s.removeAllRanges(); s.addRange(r);
 }
 const WORD = /[\p{L}\p{N}_-]/u;
+// [start, end) of the word around the caret, null when it is not inside one: Ctrl+B styles the word
 function wordAt(text, pos) {
   if (!WORD.test(text[pos - 1] || '') || !WORD.test(text[pos] || '')) return null;
   let a = pos, b = pos;
@@ -119,6 +147,10 @@ function wordAt(text, pos) {
   return [a, b];
 }
 
+/**
+ * at: [x, y] where the text was clicked, for the caret. onText(item) gets a changed clone. onFormat([a, b], patch) styles
+ * a selection. onPasteIcon(text) may take over what is pasted (returns true).
+ */
 function RichEditor({ item, z, ink, at, onText, onDone, onMenu, onFormat, onUndo, onPasteIcon }) {
   const el = useRef(null), last = useRef(null), sel = useRef([0, 0]), pending = useRef(null), composing = useRef(false);
   const itemRef = useRef(item); itemRef.current = item;
@@ -237,8 +269,14 @@ function RichEditor({ item, z, ink, at, onText, onDone, onMenu, onFormat, onUndo
     onBlur=${e => { if (e.relatedTarget?.closest?.('.ctx')) return; onDone(); }}></div>`;
 }
 
+// ---------------------------------------------------------------- canvas
+
 const HANDLES = ['tl', 't', 'tr', 'r', 'br', 'b', 'bl', 'l'];
 
+/**
+ * The current label, as large as fits (z = px per mm). The label is one SVG picture; invisible rectangles on top of it
+ * (.hit) take the clicks. onChange(fn, key): see change() in App. exactPng: show this print image instead of the SVG.
+ */
 function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onSelect, onChange, onEdit, onDropFiles, onMenu, onFormat, onUndo, onPasteIcon }) {
   const stage = useRef(null), clickAt = useRef(null);
   const [box, setBox] = useState({ w: 800, h: 300 });
@@ -272,11 +310,16 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
         resize(o, orig, handle, dx, dy);
       }, (handle ? 'resize' : 'move') + it.id);
     };
-    const up = e => {
+    const stop = () => {
       window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', stop);         // the touch became something else (scroll, a call)
+    };
+    const up = e => {
+      stop();
       if (!moved && !handle && wasSelected && it.type === 'text') { clickAt.current = [e.clientX, e.clientY]; onEdit(it.id); }
     };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', stop);
   };
 
   return html`
@@ -311,18 +354,22 @@ function Canvas({ seg, tape, sel, editing, colours: col, findings, exactPng, onS
     </div>`;
 }
 
+// handles are named by the edges they move: t, b, l, r and the corners
 function handlesFor(it) {
   if (it.type === 'barcode') return ['t', 'b', 'l', 'r'];
   if (it.type === 'qr' || it.type === 'symbol' || it.type === 'icon') return ['tl', 'tr', 'br', 'bl'];
   if (it.type === 'text') return ['tl', 'tr', 'br', 'bl'];
   return HANDLES;
 }
+// the middle of a handle in mm
 function handlePos(it, h) {
   const x = h.includes('l') ? it.x : h.includes('r') ? it.x + it.w : it.x + it.w / 2;
   const y = h.includes('t') ? it.y : h.includes('b') ? it.y + it.h : it.y + it.h / 2;
   return [x, y];
 }
 
+/** Drag handle h by dx, dy (mm): sets o from orig, the element as it was when the drag began. Text gets another size,
+    codes and symbols keep their shape, barcodes grow by whole dots per bar, pictures are stretched from the sides. */
 function resize(o, orig, h, dx, dy) {
   let { x, y, w, h: hh } = orig;
   if (h.includes('l')) { x += dx; w -= dx; }
@@ -342,7 +389,11 @@ function resize(o, orig, h, dx, dy) {
     o.h = s; o.w = s; o.y = h.includes('t') ? orig.y + orig.h - s : orig.y; o.x = h.includes('l') ? orig.x + orig.w - s : orig.x;
   } else if (o.type === 'barcode') {
     if (h === 't' || h === 'b') { o.y = y; o.h = hh; }
-    else { const m = Math.max(1, Math.round(orig.module * w / orig.w)); o.module = m; if (h === 'l') o.x = orig.x + orig.w - orig.w * m / orig.module; }
+    else {
+      const m0 = orig.module || 2, m = Math.max(1, Math.round(m0 * w / orig.w));
+      o.module = m;
+      if (h === 'l') o.x = orig.x + orig.w - orig.w * m / m0;
+    }
   } else if (o.type === 'image' && corner) {
     const k = hh / orig.h; o.h = orig.h * k; o.w = orig.w * k;
     o.y = h.includes('t') ? orig.y + orig.h - o.h : orig.y; o.x = h.includes('l') ? orig.x + orig.w - o.w : orig.x;
@@ -358,9 +409,11 @@ function resize(o, orig, h, dx, dy) {
 const H_ALIGN = [['left', 'Venstrejustert'], ['center', 'Midtstilt'], ['right', 'Høyrejustert']];
 const V_ALIGN = [['top', 'Øverst'], ['middle', 'Midt på'], ['bottom', 'Nederst']];
 
+/** A captioned group of controls in the inspector. */
 const Grp = ({ cap, title, grow, children }) => html`
   <div class=${'grp' + (grow ? ' grow' : '')} title=${title}><span class="cap">${cap}</span><div class="ctl">${children}</div></div>`;
 
+/** Settings of `item`, or of the label when it is null. findings: from the print check, per element id. */
 function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, onReplaceImage, onSegLength, onValign, onAuto, onMoreFonts, findings }) {
   if (!item) return html`
     <div class="inspector">
@@ -435,9 +488,9 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
     <${Grp} cap="Plassering"><${VPlace} item=${item} onValign=${onValign}/><//>`;
   else if (item.type === 'frame') body = html`
     <${Grp} cap="Strek"><input type="number" min="0.1" max="3" step="0.1" value=${item.stroke}
-           onInput=${e => set(o => { o.stroke = Number(e.target.value) || 0.4; }, 'stroke' + item.id)}/><span class="unit">mm</span><//>
+           onInput=${e => set(o => { o.stroke = Math.max(0.1, Number(e.target.value) || 0.4); }, 'stroke' + item.id)}/><span class="unit">mm</span><//>
     <${Grp} cap="Runde hjørner"><input type="number" min="0" max="10" step="0.5" value=${item.radius}
-           onInput=${e => set(o => { o.radius = Number(e.target.value) || 0; }, 'rad' + item.id)}/><span class="unit">mm</span><//>
+           onInput=${e => set(o => { o.radius = Math.max(0, Number(e.target.value) || 0); }, 'rad' + item.id)}/><span class="unit">mm</span><//>
     <${Grp} cap="Størrelse"><label class="check"><input type="checkbox" checked=${item.autoFit} onChange=${e => set(o => { o.autoFit = e.target.checked; })}/> Rundt hele etiketten</label><//>`;
   return html`
     <div class="inspector">
@@ -448,6 +501,7 @@ function Inspector({ item, seg, fonts, onChange, onDelete, onArrange, onSymbol, 
     </div>`;
 }
 
+/** Buttons that place an element at the top, middle or bottom of the tape. */
 function VPlace({ item, onValign }) {
   return html`<span class="seg">${V_ALIGN.map(([k, tip]) => html`
     <button class="tog" title=${tip} onClick=${() => onValign(k)}><${Icon} name=${'v-' + k}/></button>`)}</span>`;
@@ -458,6 +512,7 @@ function VPlace({ item, onValign }) {
 // font dropdown: names shown in their own font, the rest of the menu in the normal screen font
 const SYMBOL_FONTS = /^(D050000L|Standard Symbols.*|Dingbats|Symbol|Webdings|Wingdings.*|OpenSymbol|Noto Music|Z003)$/;
 
+/** onPick(family). onMore opens the Google Fonts dialog. */
 function FontSelect({ value, fonts, onPick, onMore }) {
   const [open, setOpen] = useState(false), [q, setQ] = useState(''), [up, setUp] = useState(false);
   const ref = useRef(null);
@@ -493,6 +548,7 @@ function FontSelect({ value, fonts, onPick, onMore }) {
     </div>`;
 }
 
+/** ctx: {id, x, y, range}; range = the selected part of the text, or null = the whole element. */
 function ContextMenu({ ctx, item, fonts, onFormat, onSet, onAuto, onValign, onDuplicate, onDelete, onClose, onMoreFonts }) {
   const ref = useRef(null);
   const [pos, setPos] = useState({ left: ctx.x, top: ctx.y });
@@ -564,6 +620,7 @@ function googlePreview(family, text) {          // the font from Google just for
   document.head.appendChild(l);
 }
 
+/** Google Fonts: search, download and remove. onUse(family) sets the font on the text the dialog was opened for. */
 function FontPicker({ sample, current, onUse, onClose, onChanged, toast }) {
   const [q, setQ] = useState(''), [cat, setCat] = useState(''), [res, setRes] = useState(null), [err, setErr] = useState('');
   const [text, setText] = useState(sample || 'Kabel A – Stue 2 · Æøå 123');
@@ -618,6 +675,7 @@ function FontPicker({ sample, current, onUse, onClose, onChanged, toast }) {
 
 // ---------------------------------------------------------------- print preview: the pieces exactly as they come out
 
+/** urls: print image per label (null while it is made). onPrint is called once per click; Ctrl+Enter is handled by App. */
 function PrintPreview({ doc, urls, colours: col, copies, mirror, chain, findings, printing, onPrint, onClose }) {
   const t = D.TAPES[doc.tape];
   const pieces = [[0]];
@@ -627,10 +685,11 @@ function PrintPreview({ doc, urls, colours: col, copies, mirror, chain, findings
   const H = 76, k = H / t.width;                    // px per mm
   const multiply = col.ink === '#111111';           // black ink: show the white of the print image as tape colour
   const n = pieces.length * copies;
+  const printBtn = useRef(null);
+  useLayoutEffect(() => { printBtn.current.focus(); }, []);      // at once: Enter prints, Tab goes to the others
   return html`
     <div class="modal-bg" onPointerDown=${onClose}>
-      <div class="modal preview" onPointerDown=${e => e.stopPropagation()}
-           onKeyDown=${e => { if (e.key === 'Escape') onClose(); if (e.key === 'Enter') onPrint(); }}>
+      <div class="modal preview" onPointerDown=${e => e.stopPropagation()}>
         <div class="modal-head"><b>Forhåndsvisning</b><button class="btn icon-only" onClick=${onClose}><${Icon} name="x"/></button></div>
         <p class="preview-info">
           ${n} ${n === 1 ? 'etikett' : 'etiketter'} på ${t.name} mm tape · ${fmtTape(total)} tape${copies > 1 ? ` per kopi (${copies} kopier)` : ''}
@@ -649,7 +708,7 @@ function PrintPreview({ doc, urls, colours: col, copies, mirror, chain, findings
           <span class="muted">Svart-hvitt i 180 dpi, slik skriveren får det.</span>
           <div class="spacer"></div>
           <button class="btn" onClick=${onClose}>Avbryt</button>
-          <button class="btn primary" autofocus disabled=${printing} onClick=${onPrint}><${Icon} name="print"/>Skriv ut</button>
+          <button class="btn primary" ref=${printBtn} disabled=${printing} onClick=${onPrint}><${Icon} name="print"/>Skriv ut</button>
         </div>
       </div>
     </div>`;
@@ -657,6 +716,10 @@ function PrintPreview({ doc, urls, colours: col, copies, mirror, chain, findings
 
 // ---------------------------------------------------------------- many labels from a list, a table or a series
 
+/**
+ * "Flere etiketter": template is the label that is copied, otherLength the length of the rest of the row, rev a counter
+ * that goes up when a font or code has arrived (the labels are then laid out again). onUse(segments).
+ */
 function BulkDialog({ template, tape, colours: col, otherLength, rev, onUse, onClose }) {
   const [mode, setMode] = useState('list');
   const [text, setText] = useState(''), [isFile, setIsFile] = useState(false);
@@ -740,6 +803,7 @@ function BulkDialog({ template, tape, colours: col, otherLength, rev, onUse, onC
 
 // ---------------------------------------------------------------- row of labels
 
+/** exact: print images per label ("Som utskrift"), or null = drawn from the document. */
 function Row({ doc, cur, colours: col, exact, onSelect, onCut, onAdd, onBulk, onMenu, onRestart }) {
   return html`
     <div class="row">
@@ -763,6 +827,7 @@ function Row({ doc, cur, colours: col, exact, onSelect, onCut, onAdd, onBulk, on
 
 // ---------------------------------------------------------------- library (history, templates)
 
+/** History and templates. The server searches the history (it can be long), templates are filtered here. */
 function Library({ tab, setTab, history, templates, search, setSearch, tape, colours: col, onOpen, onAppend, onReprint, onDelete, onTemplate, onDeleteTemplate }) {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const tpl = templates.filter(t => words.every(w => t.title.toLowerCase().includes(w)));
@@ -796,6 +861,7 @@ function Library({ tab, setTab, history, templates, search, setSearch, tape, col
 
 // ---------------------------------------------------------------- symbol picker
 
+/** One of the printable icons, for lists and the inspector. */
 function IconPreview({ nodes, stroke, weight = 2, size = 26 }) {
   return html`<svg class="icon-prev" width=${size} height=${size} viewBox="0 0 24 24"
     dangerouslySetInnerHTML=${{ __html: D.iconBody(nodes, stroke, 'currentColor', weight) }}></svg>`;
@@ -837,6 +903,7 @@ function SymbolPicker({ onPick, onClose }) {
 
 // ---------------------------------------------------------------- app
 
+/** The whole app. Event handlers read the document from docRef: the `doc` they closed over may be a render old. */
 function App() {
   const [info, setInfo] = useState(null);
   const [status, setStatus] = useState({ connected: false, summary: 'Ser etter skriveren …' });
@@ -863,19 +930,20 @@ function App() {
   const [preview, setPreview] = useState(false);
   const [previewFirst, setPreviewFirst] = useState(LS.get('previewFirst', false));
   const [menu, setMenu] = useState(null);
-  const [ctx, setCtx] = useState(null);
-  const [fontPicker, setFontPicker] = useState(null);    // {id, range}: where a chosen font goes           // right-click menu: {id, x, y, range}
+  const [ctx, setCtx] = useState(null);                 // right-click menu: {id, x, y, range}
+  const [fontPicker, setFontPicker] = useState(null);    // {id, range}: where a chosen font goes
   const [symbolFor, setSymbolFor] = useState(null);     // 'new' | item id
   const [rev, bump] = useState(0);                     // counts fonts and codes that have arrived
   const [bulk, setBulk] = useState(null);               // the label that "Flere etiketter" starts from
-  const undo = useRef({ stack: [], i: -1, key: null, at: 0 });
+  const undo = useRef({ stack: [], i: -1, key: null, at: 0 });     // documents as JSON; i = the current one
   const docRef = useRef(null);          // always the newest document (event handlers must not see old ones)
   const curRef = useRef(0);
   curRef.current = cur;
   const goSeg = i => { curRef.current = i; setCur(i); };
   const live = useRef(null);
   const fileInput = useRef(null), lbxInput = useRef(null);
-  const replaceFor = useRef(null);
+  const replaceFor = useRef(null);      // id of the picture that the next chosen file replaces
+  const printBusy = useRef(false);      // set at once, unlike the state `printing`: two quick clicks are one job
 
   const toast = useCallback((text, kind = '', ms = 3500) => {
     const id = Math.random();
@@ -886,7 +954,7 @@ function App() {
   // ---- start
   useEffect(() => {
     D.setFontListener(() => bump(v => v + 1));
-    D.setCodeListener(() => { if (docRef.current) { docRef.current = relayout(docRef.current); setDocState(docRef.current); } bump(v => v + 1); });
+    D.setCodeListener(() => { if (docRef.current) amendDoc(d => d.segments.forEach(s => D.layout(s, d.tape))); bump(v => v + 1); });
     getJSON('/api/info').then(i => {
       D.setTapes(i.tapes); setInfo(i); setStatus(i.status);
       const saved = LS.get('draft', null);
@@ -910,7 +978,7 @@ function App() {
   useEffect(() => { const t = setTimeout(() => getJSON('/api/history?search=' + encodeURIComponent(search)).then(setHistory).catch(() => {}), 200); return () => clearTimeout(t); }, [search]);
 
   // ---- document + undo
-  const relayout = d => { const c = D.clone(d); c.segments.forEach(s => D.layout(s, c.tape)); return c; };
+  // a new step. Changes with the same key right after each other (typing, dragging) are one step. reset: forget the history
   function setDoc(d, key = null, reset = false) {
     const u = undo.current, json = JSON.stringify(d), now = Date.now();
     if (reset) { u.stack = [json]; u.i = 0; }
@@ -919,14 +987,22 @@ function App() {
     u.key = key; u.at = now;
     docRef.current = d;
     setDocState(d);
-    LS.set('draft', d);
+    saveDraft(d);
   }
+  // alter the document without a step of its own: the current step is replaced, "Gjør om" is kept
+  function amendDoc(fn) {
+    const u = undo.current, d = D.clone(docRef.current);
+    fn(d);
+    u.stack[u.i] = JSON.stringify(d);
+    docRef.current = d; setDocState(d); saveDraft(d);
+  }
+  // undo (-1) and redo (1)
   const step = dir => {
     const u = undo.current, j = u.i + dir;
     if (j < 0 || j >= u.stack.length) return;
     u.i = j; u.key = null;
     const d = JSON.parse(u.stack[j]);
-    docRef.current = d; setDocState(d); LS.set('draft', d);
+    docRef.current = d; setDocState(d); saveDraft(d);
     goSeg(Math.min(curRef.current, d.segments.length - 1)); setEditing(null);
   };
 
@@ -938,6 +1014,7 @@ function App() {
     D.layout(s, d.tape);
     setDoc(d, key);
   }, []);
+  // change the whole document: fn(doc)
   const changeDoc = (fn, key = null) => {
     const d = D.clone(docRef.current); fn(d); d.segments.forEach(s => D.layout(s, d.tape)); setDoc(d, key); return d;
   };
@@ -945,24 +1022,31 @@ function App() {
   // ---- tape: follow the printer unless chosen
   const tape = tapeMode === 'auto' ? (status?.connected && status.tape && D.TAPES[status.tape] ? status.tape : doc?.tape) : tapeMode;
   useEffect(() => {
-    if (doc && tape && tape !== doc.tape) { changeDoc(d => D.convertTape(d, tape)); LS.set('lastTape', tape); }
+    if (!doc || !tape || tape === doc.tape) return;
+    amendDoc(d => D.convertTape(d, tape));
+    LS.set('lastTape', tape);
+    setBulk(b => b && D.clone(docRef.current.segments[curRef.current]));      // the dialog's template follows along
   }, [tape, doc && doc.tape]);
 
-  // ---- images: re-threshold after size/threshold changes
+  // ---- images: made again in print size after changes of size or threshold, in all labels (the tape changes them all)
+  const staleImages = d => d.segments.flatMap(s => s.items).filter(i => i.type === 'image' && i.orig && i._key !== D.imageKey(i));
+  async function refreshImages() {
+    const done = new Map(), key = i => i.id + '|' + D.imageKey(i);      // old documents may hold the same id twice
+    for (const it of staleImages(docRef.current)) {
+      const c = D.clone(it);
+      try { await D.processImage(c); } catch { c._key = D.imageKey(c); }       // unreadable: do not try for ever
+      done.set(key(it), c);
+    }
+    if (done.size) amendDoc(d => d.segments.forEach(s => s.items.forEach(o => {
+      const c = done.get(key(o));                    // none when it was resized meanwhile: it is made once more
+      if (c) Object.assign(o, { src: c.src, _key: c._key });
+    })));
+  }
   useEffect(() => {
-    if (!doc) return;
-    const seg = doc.segments[cur];
-    const todo = seg?.items.filter(i => i.type === 'image' && i.orig && i._key !== `${i.w.toFixed(2)}|${i.h.toFixed(2)}|${i.threshold}|${i.dither}`);
-    if (!todo?.length) return;
-    const t = setTimeout(async () => {
-      for (const it of todo) {
-        const c = D.clone(it); await D.processImage(c);
-        c._key = `${it.w.toFixed(2)}|${it.h.toFixed(2)}|${it.threshold}|${it.dither}`;
-        change(s => { const o = s.items.find(i => i.id === it.id); if (o) Object.assign(o, { src: c.src, ratio: c.ratio, _key: c._key }); }, 'img' + it.id);
-      }
-    }, 120);
+    if (!doc || !staleImages(doc).length) return;
+    const t = setTimeout(refreshImages, 120);
     return () => clearTimeout(t);
-  }, [doc, cur]);
+  }, [doc]);
 
   // ---- print check (server renders exactly as printed and reads the codes back)
   useEffect(() => {
@@ -975,6 +1059,7 @@ function App() {
     return () => { alive = false; clearTimeout(t); };
   }, [doc]);
 
+  // ---- "Som utskrift" and the preview: the server's print images
   useEffect(() => {
     if ((!exact && !preview) || !doc) { setExactPngs([]); return; }
     let alive = true;
@@ -984,6 +1069,7 @@ function App() {
   }, [exact, preview, doc]);
   const exactPng = exactPngs[cur] || null;
 
+  // findings of the current label per element: {id: {level, messages}}
   const findings = useMemo(() => {
     const per = {};
     for (const f of checks[cur] || []) {
@@ -1011,8 +1097,15 @@ function App() {
     window.addEventListener('keydown', k); window.addEventListener('paste', p);
     return () => { window.removeEventListener('keydown', k); window.removeEventListener('paste', p); };
   }, []);
+  const dialogOpen = !!(preview || bulk || symbolFor || fontPicker);
+  const closeDialogs = () => { setPreview(false); setBulk(null); setSymbolFor(null); setFontPicker(null); };
   {
     const onKey = e => {
+      if (dialogOpen) {                             // the label behind it must not get the keys
+        if (e.key === 'Escape') closeDialogs();
+        if (preview && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doPrint(null, true); }
+        return;
+      }
       const inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key === 'Enter') { e.preventDefault(); doPrint(); return; }
@@ -1039,7 +1132,7 @@ function App() {
       }
     };
     const onPaste = e => {
-      if (/INPUT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
+      if (dialogOpen || /INPUT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
       const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
       if (files.length) { e.preventDefault(); addImages(files); return; }
       if (pasteIcon(e.clipboardData?.getData('text/plain') || '')) e.preventDefault();
@@ -1056,10 +1149,12 @@ function App() {
   const empty = doc.segments.every(D.isEmpty);
   const usedTape = empty ? 0 : doc.segments.reduce((a, s) => a + D.segLength(s), 0) * copies;
   const mismatch = status?.connected && status.tape && status.tape !== doc.tape;
-  const blocked = !online ? 'Ingen kontakt med serveren' : !status?.connected ? 'Skriveren er ikke tilkoblet'
-    : !status.ok ? status.summary : mismatch ? `Skriveren har ${D.TAPES[status.tape]?.name} mm tape` : empty ? 'Etiketten er tom' : '';
+  // why printing is not possible now ('' = it is): the printer itself, or this row on it
+  const notReady = !online ? 'Ingen kontakt med serveren' : !status?.connected ? 'Skriveren er ikke tilkoblet' : !status.ok ? status.summary : '';
+  const blocked = notReady ? notReady : mismatch ? `Skriveren har ${D.TAPES[status.tape]?.name} mm tape` : empty ? 'Etiketten er tom' : '';
 
   // ---- actions
+  // add an element to the current label; icons and pictures without content open their picker first
   function addItem(type, props = {}) {
     if ((type === 'symbol' && !props.char) || (type === 'icon' && !props.ref)) { setSymbolFor('new'); return; }
     if (type === 'image' && !props.orig) { replaceFor.current = null; fileInput.current.click(); return; }
@@ -1088,16 +1183,16 @@ function App() {
     }
     return false;
   }
+  // pictures from the file dialog, the clipboard or a drop. SVG files become icons
   async function addImages(files) {
     for (const f of files) {
       if (!f.type.startsWith('image/')) continue;
       if (f.type === 'image/svg+xml' && !replaceFor.current && pasteIcon(await f.text())) continue;
-      const orig = await D.loadImageFile(f);
-      const img = await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = orig; });
-      if (replaceFor.current) {
-        const rid = replaceFor.current; replaceFor.current = null;
-        change(s => { const o = s.items.find(i => i.id === rid); if (o) { o.orig = orig; o.ratio = img.width / img.height; o.w = o.h * o.ratio; o._key = null; } });
-      } else addItem('image', { orig, ratio: img.width / img.height });
+      const rid = replaceFor.current; replaceFor.current = null;
+      let pic;
+      try { pic = await D.loadImageFile(f); } catch (e) { toast(`${f.name}: ${e.message}`, 'error', 6000); continue; }
+      if (rid) change(s => { const o = s.items.find(i => i.id === rid); if (o) { Object.assign(o, pic); o.w = o.h * o.ratio; o._key = null; } });
+      else addItem('image', pic);
     }
   }
   const formatText = (id, range, patch, key = null) => change(s => {
@@ -1126,6 +1221,7 @@ function App() {
     change(s => { c.x = D.freeX(s); s.items.push(c); }); setSel(c.id);
   }
   function selectSeg(i) { goSeg(i); setSel(null); setEditing(null); }
+  // a new label after the current one, empty unless given
   function addSegment(segment = null) {
     const d = changeDoc(dd => { dd.segments.splice(cur + 1, 0, segment || D.newSegment(dd.tape)); dd.cuts.splice(cur, 0, true); });
     goSeg(cur + 1); setSel(null);
@@ -1138,6 +1234,7 @@ function App() {
     setBulk(null); setSel(null); setEditing(null);
     toast(`${segs.length} ${segs.length === 1 ? 'etikett' : 'etiketter'} er klare. Se over dem og skriv ut.`, 'ok');
   }
+  // the right-click menu of a label in the row
   function segMenu(i, x, y) { setMenu({ i, x, y }); }
   function segAction(act, i) {
     setMenu(null);
@@ -1147,7 +1244,7 @@ function App() {
     if (act === 'del') {
       if (doc.segments.length === 1) { newRow(); return; }
       changeDoc(dd => { dd.segments.splice(i, 1); dd.cuts.splice(Math.max(0, i - 1), 1); });
-      goSeg(Math.max(0, Math.min(cur, doc.segments.length - 2)));
+      goSeg(i < cur ? cur - 1 : Math.min(cur, doc.segments.length - 2));     // stay on the label you were on
     }
     setSel(null); setEditing(null);
   }
@@ -1161,14 +1258,17 @@ function App() {
     const d = D.newDoc(doc.tape); setDoc(d); goSeg(0); setSel(null);
     setEditing(d.segments[0].items[0].id);
   }
+  // show a document from the history or a file, adapted to the tape. append: after the row, unless that is empty
   function openDoc(d2, append = false) {
-    const d = D.clone(d2);
-    d.segments.forEach(s => s.items.forEach(it => { it.id = it.id || D.uid(); }));
-    if (d.tape !== doc.tape) D.convertTape(d, doc.tape);
+    const d = D.clone(d2), now = docRef.current;
+    append = append && !now.segments.every(D.isEmpty);
+    // the ids are kept when it is opened as it is: printed again, it is the same entry in the history
+    d.segments.forEach(s => s.items.forEach(it => { if (append || !it.id) it.id = D.uid(); }));
+    if (d.tape !== now.tape) D.convertTape(d, now.tape);
     d.segments.forEach(s => D.layout(s, d.tape));
-    if (append && !doc.segments.every(D.isEmpty)) {
+    if (append) {
       changeDoc(dd => { dd.segments.push(...d.segments); dd.cuts.push(true, ...d.cuts); });
-      goSeg(doc.segments.length);
+      goSeg(now.segments.length);
     } else { setDoc(d); goSeg(0); }
     setSel(null); setEditing(null);
   }
@@ -1194,37 +1294,59 @@ function App() {
   }
   async function importLbx(files) {
     for (const f of files) {
-      const fd = new FormData(); fd.append('file', f);
-      const r = await fetch('/api/import', { method: 'POST', body: fd });
-      if (!r.ok) { toast((await r.json()).detail, 'error', 6000); continue; }
-      openDoc(await r.json(), !D.isEmpty(seg));
-      toast(`Importert: ${f.name}`, 'ok');
+      try {
+        openDoc(await postFile('/api/import', f), true);
+        toast(`Importert: ${f.name}`, 'ok');
+      } catch (e) { toast(e.message, 'error', 6000); }
     }
   }
   async function exportPng() {
     setMenu(null);
-    const b = await postJSON('/api/render', { tape: doc.tape, svg: D.segmentSvg(seg, doc.tape, { print: true }) });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'etikett.png'; a.click();
+    try {
+      const d = await printable();
+      const b = await postJSON('/api/render', { tape: d.tape, svg: D.segmentSvg(d.segments[curRef.current], d.tape, { print: true }) });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'etikett.png'; a.click();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+  // delete something in the library
+  async function remove(url) {
+    try { await del(url); } catch (e) { toast(e.message, 'error'); }
+    reloadLibrary();
   }
 
-  async function doPrint(d = doc, fromPreview = false) {
-    if (printing) return;
-    if (blocked && d === doc) { toast(blocked, 'error'); return; }
-    if (d === doc && previewFirst && !fromPreview) { setEditing(null); setPreview(true); return; }
+  // the row (or a document from the history) with its codes and pictures in place. Rejects when a code cannot be made:
+  // it would be printed as a box with a "!"
+  async function printable(saved = null) {
+    if (!saved) await refreshImages();
+    const err = await D.codesReady((saved || docRef.current).segments);
+    if (err) throw new Error(err);
+    return saved || docRef.current;                 // the newest: it was laid out again when the codes came
+  }
+
+  // print the row, or `saved` as it is. fromPreview: the user has seen the preview
+  async function doPrint(saved = null, fromPreview = false) {
+    const why = saved ? notReady : blocked;
+    if (printBusy.current) return;
+    if (why) { toast(why, 'error'); return; }
+    if (!saved && previewFirst && !fromPreview) { setEditing(null); setPreview(true); return; }
     setPreview(false);
-    const errs = allFindings.filter(f => f.level === 'error');
-    if (d === doc && errs.length && !confirm(`Utskriftskontrollen fant problemer:\n\n${errs.map(f => '• ' + f.message).join('\n')}\n\nSkrive ut likevel?`)) return;
+    const errs = saved ? [] : allFindings.filter(f => f.level === 'error');
+    if (errs.length && !confirm(`Utskriftskontrollen fant problemer:\n\n${errs.map(f => '• ' + f.message).join('\n')}\n\nSkrive ut likevel?`)) return;
+    printBusy.current = true;
     setPrinting(true); setPrintMsg(''); setEditing(null);
     try {
+      const d = await printable(saved);
       const msg = await live.current.print({
         tape: d.tape, segments: d.segments.map(s => D.segmentSvg(s, d.tape, { print: true })), cuts: d.cuts,
         copies, chain, mirror, doc: d,
       }, m => setPrintMsg(m));
       toast(msg, 'ok'); reloadLibrary();
-    } catch (e) { toast('Ikke skrevet ut: ' + e.message, 'error', 8000); }
-    finally { setPrinting(false); }
+    } catch (e) { toast((e.unknown ? '' : 'Ikke skrevet ut: ') + e.message, 'error', 8000); }
+    finally { printBusy.current = false; setPrinting(false); }
   }
+  // "Skriv ut igjen" in the history
   async function reprint(e) {
+    if (notReady) { toast(notReady, 'error'); return; }
     try {
       const full = await getJSON('/api/history/' + e.id);
       if (full.doc.tape !== status.tape) { toast(`Denne er laget for ${D.TAPES[full.doc.tape]?.name} mm tape. Åpne den for å tilpasse.`, 'error', 6000); return; }
@@ -1271,8 +1393,8 @@ function App() {
       <div class="body">
         <${Library} tab=${tab} setTab=${setTab} history=${history} templates=${templates} search=${search} setSearch=${setSearch}
           tape=${doc.tape} colours=${col} onOpen=${e => openHistory(e)} onAppend=${e => openHistory(e, true)} onReprint=${reprint}
-          onDelete=${async e => { await del('/api/history/' + e.id); reloadLibrary(); }} onTemplate=${useTemplate}
-          onDeleteTemplate=${async t => { if (confirm(`Slette malen «${t.title}»?`)) { await del('/api/templates/' + t.id); reloadLibrary(); } }}/>
+          onDelete=${e => remove('/api/history/' + e.id)} onTemplate=${useTemplate}
+          onDeleteTemplate=${t => { if (confirm(`Slette malen «${t.title}»?`)) remove('/api/templates/' + t.id); }}/>
 
         <main class="work">
           <${Row} doc=${doc} cur=${cur} colours=${col} exact=${exact ? exactPngs : null} onSelect=${selectSeg} onAdd=${() => addSegment()} onBulk=${openBulk} onMenu=${segMenu} onRestart=${restart}
@@ -1295,12 +1417,12 @@ function App() {
           <${Canvas} seg=${seg} tape=${doc.tape} sel=${sel} editing=${editing} colours=${col} findings=${findings}
             exactPng=${exact ? exactPng : null} onSelect=${setSel} onChange=${change} onEdit=${setEditing}
             onMenu=${openCtx} onFormat=${(id, range, patch) => formatText(id, range, patch)} onUndo=${step} onPasteIcon=${pasteIcon}
-            onDropFiles=${files => { const f = [...files]; addImages(f.filter(x => x.type.startsWith('image/'))); importLbx(f.filter(x => x.name.endsWith('.lbx'))); }}/>
+            onDropFiles=${files => { const f = [...files]; replaceFor.current = null; addImages(f.filter(x => x.type.startsWith('image/'))); importLbx(f.filter(x => /\.lbx$/i.test(x.name))); }}/>
 
           <${Inspector} item=${item} seg=${seg} fonts=${fonts} onChange=${change} findings=${findings}
             onDelete=${() => removeItem(sel)} onArrange=${() => change(s => D.arrange(s, doc.tape))}
             onSymbol=${() => setSymbolFor(sel)} onReplaceImage=${() => { replaceFor.current = sel; fileInput.current.click(); }}
-            onSegLength=${v => change(s => { s.length = v; })} onValign=${k => valign(sel, k)}
+            onSegLength=${v => change(s => { s.length = v == null ? null : Math.min(1000, Math.max(5, v)); })} onValign=${k => valign(sel, k)}
             onMoreFonts=${() => setFontPicker({ id: sel, range: null })} onAuto=${on => autoSize(sel, on)}/>
 
           <footer class="bottom">
@@ -1318,7 +1440,7 @@ function App() {
               </div>`}
             </div>
             <div class="spacer"></div>
-            <label class="field" title="Hvor mange ganger hele rekken skrives ut">Antall <input type="number" min="1" max="200" value=${copies} onInput=${e => setCopies(Math.max(1, Number(e.target.value) || 1))}/></label>
+            <label class="field" title="Hvor mange ganger hele rekken skrives ut">Antall <input type="number" min="1" max="200" value=${copies} onInput=${e => setCopies(Math.min(200, Math.max(1, Math.round(Number(e.target.value)) || 1)))}/></label>
             <label class="check" title="Ikke mat ut og klipp etter siste etikett. Sparer tape når du skriver ut flere ganger på rad: den siste klippes ved neste utskrift."><input type="checkbox" checked=${chain} onChange=${e => setChain(e.target.checked)}/> Ikke klipp siste</label>
             <label class="check" title="Vis nøyaktig hva som skrives ut før det sendes til skriveren"><input type="checkbox" checked=${previewFirst} onChange=${e => { setPreviewFirst(e.target.checked); LS.set('previewFirst', e.target.checked); }}/> Forhåndsvis</label>
             <label class="check" title="Speilvendt utskrift, for klar tape som skal leses fra baksiden"><input type="checkbox" checked=${mirror} onChange=${e => setMirror(e.target.checked)}/> Speilvend</label>
@@ -1346,7 +1468,7 @@ function App() {
       ${bulk && html`<${BulkDialog} template=${bulk} tape=${doc.tape} colours=${col} rev=${rev} onUse=${useBulk} onClose=${() => setBulk(null)}
         otherLength=${doc.segments.reduce((a, s, i) => a + (i === cur ? 0 : D.segLength(s)), 0)}/>`}
       ${preview && html`<${PrintPreview} doc=${doc} urls=${exactPngs} colours=${col} copies=${copies} mirror=${mirror} chain=${chain}
-        findings=${allFindings} printing=${printing} onClose=${() => setPreview(false)} onPrint=${() => doPrint(doc, true)}/>`}
+        findings=${allFindings} printing=${printing} onClose=${() => setPreview(false)} onPrint=${() => doPrint(null, true)}/>`}
       ${ctx && seg.items.some(i => i.id === ctx.id) && html`<${ContextMenu} key=${ctx.id + ctx.x + ',' + ctx.y} ctx=${ctx}
         item=${seg.items.find(i => i.id === ctx.id)} fonts=${fonts} onClose=${closeCtx}
         onFormat=${patch => formatText(ctx.id, ctx.range, patch, 'fmt' + ctx.id + Object.keys(patch).join())}

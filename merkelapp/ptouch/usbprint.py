@@ -30,7 +30,7 @@ from __future__ import annotations
 import time
 from typing import Callable, Optional, Sequence
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .model import TAPES, Label, tape_name
 
@@ -69,21 +69,16 @@ def raster_lines(label: Label, image: Optional[Image.Image] = None) -> list[byte
     tape = TAPES[label.tape_mm]
     if image is None:
         raise ValueError("Merkelapp always passes the ready print image")
-    img = image.convert("1")
     top = round(label.margin_across / 72 * 180)
     dots, offset = tape["dots"], tape["head_offset"]
-    px = img.load()
-    w, h = img.size
-    lines = []
-    for x in range(w - 1, -1, -1):
-        line = bytearray(HEAD_BYTES)
-        for r in range(dots):
-            y = top + r
-            if 0 <= y < h and px[x, y] == 0:
-                pin = offset + dots - 1 - r
-                line[pin // 8] |= 0x80 >> (pin % 8)
-        lines.append(bytes(line))
-    return lines
+    # the printable band, mirrored about the other diagonal: a row per column of the label, last column first, and
+    # image row r at dots - 1 - r. Placed at the pin offset, the rows are the raster lines (1 = black).
+    band = Image.new("L", (image.width, dots), 0)
+    band.paste(ImageOps.invert(image.convert("L")), (0, -top))
+    head = Image.new("1", (HEAD_BYTES * 8, image.width), 0)
+    head.paste(band.transpose(Image.Transpose.TRANSVERSE).convert("1", dither=Image.Dither.NONE), (offset, 0))
+    data = head.tobytes()
+    return [data[i:i + HEAD_BYTES] for i in range(0, len(data), HEAD_BYTES)]
 
 
 def job_bytes(label: Label, copies: int = 1, auto_cut: bool = True, chain: bool = False, mirror: bool = False,
@@ -126,11 +121,15 @@ def job_bytes_pages(labels: Sequence[Label], copies: int = 1, auto_cut: bool = T
     return bytes(out)
 
 
+def _mm(image: Optional[Image.Image]) -> float:
+    """Length of a print image on the tape."""
+    return image.width / 180 * 25.4 if image is not None else 0.0
+
+
 def write_seconds(images: Sequence[Optional[Image.Image]], copies: int) -> float:
     """How long sending may take. The printer takes the data as it prints (20-30 mm/s) and stops to cut, so a long row
     needs far more than the 30 s that are enough for a single label."""
-    mm = sum(i.width for i in images if i is not None) / 180 * 25.4 * copies
-    return 30 + mm / 10 + 3 * len(images) * copies
+    return 30 + sum(map(_mm, images)) * copies / 10 + 3 * len(images) * copies
 
 
 def print_label(label: Label, copies: int = 1, auto_cut: bool = True, chain: bool = False, mirror: bool = False,
@@ -167,7 +166,9 @@ def print_labels(labels: Sequence[Label], copies: int = 1, auto_cut: bool = True
         total = len(labels) * max(1, int(copies))
         p.write(job_bytes_pages(labels, copies, auto_cut, chain, mirror, st.media_type_code, images=images),
                 timeout=write_seconds(images or [], max(1, int(copies))))
-        done, deadline = 0, time.monotonic() + timeout + 5 * total
+        # what is still in the printer's memory after the last byte is sent takes its time too
+        longest = max(map(_mm, images or [None])) / 10
+        done, deadline = 0, time.monotonic() + timeout + 5 * total + longest
         while time.monotonic() < deadline:
             r = p.read_status(timeout=deadline - time.monotonic())
             if r is None:
@@ -178,7 +179,7 @@ def print_labels(labels: Sequence[Label], copies: int = 1, auto_cut: bool = True
                 done += 1
                 if done >= total:
                     break
-                deadline = min(deadline, time.monotonic() + 15)   # some models report once per job only
+                deadline = min(deadline, time.monotonic() + 15 + longest)   # some models report once per job
         if not done:
             raise UsbPrintError("The printer did not report 'printing completed' in time.")
         return f"Printed {total} label(s) on {st.model} ({tape_name(st.tape_mm)} mm) over USB."

@@ -106,6 +106,7 @@ class PrinterStatusError(Exception):
 
 
 class DeviceNotFound(PrinterStatusError):
+    """No P-touch printer is connected (or pyusb is missing)."""
     pass
 
 
@@ -125,6 +126,7 @@ class PrinterBusy(PrinterStatusError):
 
 
 class StatusTimeout(PrinterStatusError):
+    """The printer took no data or did not answer in time."""
     pass
 
 
@@ -136,6 +138,7 @@ class BadStatus(PrinterStatusError, ValueError):
 
 @dataclass
 class PrinterStatus:
+    """One 32-byte status block, see parse_status(). The properties give the codes as words."""
     model_code: int
     error1: int
     error2: int
@@ -272,6 +275,7 @@ def parse_device_id(text: str) -> dict[str, str]:
 
 
 def is_ptouch(device_id: str) -> bool:
+    """Is this the device ID of a Brother P-touch printer?"""
     d = parse_device_id(device_id)
     mfg = d.get("MFG") or d.get("MANUFACTURER") or ""
     mdl = d.get("MDL") or d.get("MODEL") or ""
@@ -363,6 +367,7 @@ def active_jobs(queue: Optional[str] = None, run: Callable = subprocess.run) -> 
 
 
 def ensure_idle(queue: Optional[str] = None, run: Callable = subprocess.run) -> None:
+    """Raise PrinterBusy while CUPS has a job for the printer."""
     jobs = active_jobs(queue, run)
     if jobs:
         raise PrinterBusy(_("A print job is active ({job}); the printer is not asked while printing.")
@@ -372,6 +377,7 @@ def ensure_idle(queue: Optional[str] = None, run: Callable = subprocess.run) -> 
 # ---------------------------------------------------------------------------------------------- query
 
 def _open(path: str) -> int:
+    """Open the device without blocking; errors become the exceptions above."""
     try:
         return os.open(path, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
     except OSError as e:
@@ -385,6 +391,7 @@ def _open(path: str) -> int:
 
 
 def _write_all(fd: int, data: bytes, deadline: float, path: str) -> None:
+    """Write everything before the deadline (time.monotonic()), else StatusTimeout."""
     view = memoryview(data)
     while view:
         left = deadline - time.monotonic()
@@ -401,6 +408,7 @@ def _write_all(fd: int, data: bytes, deadline: float, path: str) -> None:
 
 
 def _read_status(fd: int, deadline: float, path: str) -> bytes:
+    """Read one status block before the deadline, else StatusTimeout."""
     buf = b""
     while len(buf) < STATUS_SIZE:
         left = deadline - time.monotonic()
@@ -504,6 +512,7 @@ class UsbPrinter:
         self._claimed = self._detached = False
 
     def write(self, data: bytes, timeout: float = DEFAULT_TIMEOUT) -> None:
+        """Send bytes to the printer. It takes them as fast as it prints, so `timeout` must cover the printing too."""
         usb = self._usb
         deadline = time.monotonic() + timeout
         view = memoryview(data)
@@ -541,6 +550,7 @@ class UsbPrinter:
                     path=self.where, error=e)) from e
 
     def query(self, timeout: float = DEFAULT_TIMEOUT) -> "PrinterStatus":
+        """Ask for the status. Prints nothing, but resets a job that was not finished."""
         self.write(QUERY, timeout)
         st = self.read_status(timeout)
         if st is None:

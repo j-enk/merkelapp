@@ -23,16 +23,18 @@ STYLES = {"400": (False, False), "400i": (False, True), "700": (True, False), "7
 
 
 class FontError(Exception):
-    pass
+    """No contact with Google Fonts, or the family is not there. The message is for the user."""
 
 
 def font_dir() -> Path:
+    """Where the downloaded families are kept, one folder each."""
     d = private_data_dir() / "fonts"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
 def _get(url: str, timeout: float = 30) -> bytes:
+    """Fetch a URL (tests replace this function)."""
     req = urllib.request.Request(url, headers=UA)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -54,13 +56,14 @@ def catalog(max_age_days: float = 7) -> list[dict]:
             out = [f for f in out if f["styles"]]
             out.sort(key=lambda f: f["popularity"])
             cache.write_text(json.dumps(out))
-        except FontError:
+        except (FontError, ValueError, KeyError, TypeError) as e:       # no contact, or the answer looks different now
             if not cache.exists():
-                raise
+                raise e if isinstance(e, FontError) else FontError("Google Fonts svarte med noe uventet.") from e
     return json.loads(cache.read_text())
 
 
 def _slug(family: str) -> str:
+    """Folder name of a family."""
     return re.sub(r"[^A-Za-z0-9]+", "-", family).strip("-")
 
 
@@ -79,6 +82,8 @@ def installed() -> dict[str, dict]:
 
 
 def install(family: str) -> dict:
+    """Download a family from the catalogue (only names listed there). It appears in one step: the files are collected
+    in a .tmp folder that is renamed at the end."""
     entry = next((f for f in catalog() if f["family"] == family), None)
     if not entry:
         raise FontError(f"Fant ikke «{family}» hos Google Fonts.")
@@ -110,12 +115,14 @@ def install(family: str) -> dict:
 
 
 def remove(family: str) -> None:
+    """Delete a downloaded family. Nothing happens when it is not there."""
     m = installed().get(family)
     if m:
         shutil.rmtree(Path(next(iter(m["files"].values()))).parent, ignore_errors=True)
 
 
-def font_file(family: str, bold: bool, italic: bool):
+def font_file(family: str, bold: bool, italic: bool) -> str | None:
+    """The file for a style, or the closest one the family has. None when the family is not downloaded."""
     m = installed().get(family)
     if not m:
         return None
@@ -128,4 +135,5 @@ def font_file(family: str, bold: bool, italic: bool):
 
 
 def all_files() -> list[str]:
+    """Every downloaded font file (for resvg)."""
     return [p for m in installed().values() for p in m["files"].values()]

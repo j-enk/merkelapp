@@ -9,11 +9,13 @@ from functools import lru_cache
 
 
 class BarcodeError(ValueError):
-    pass
+    """The text cannot be made into a code. The message is for the user."""
 
 
 @lru_cache(maxsize=256)
 def qr(data: str, ecc: str = "M") -> dict:
+    """The smallest QR code that holds `data`: {"size": n, "rows": n strings of "0"/"1"}, without quiet zone.
+    ecc: error correction L, M, Q or H."""
     import qrcode
     from qrcode.constants import ERROR_CORRECT_H, ERROR_CORRECT_L, ERROR_CORRECT_M, ERROR_CORRECT_Q
     if not data:
@@ -21,13 +23,17 @@ def qr(data: str, ecc: str = "M") -> dict:
     level = {"L": ERROR_CORRECT_L, "M": ERROR_CORRECT_M, "Q": ERROR_CORRECT_Q, "H": ERROR_CORRECT_H}.get(ecc, ERROR_CORRECT_M)
     q = qrcode.QRCode(error_correction=level, border=0, box_size=1)
     q.add_data(data)
-    q.make(fit=True)
+    try:
+        q.make(fit=True)
+    except ValueError as e:                     # DataOverflowError
+        raise BarcodeError("For mye tekst for en QR-kode") from e
     m = q.get_matrix()
     return {"kind": "qr", "size": len(m), "rows": ["".join("1" if c else "0" for c in row) for row in m]}
 
 
 @lru_cache(maxsize=256)
 def code128(data: str) -> dict:
+    """{"modules": "0"/"1" string}, 1 = bar, with 10 modules of quiet zone at both ends. ASCII only."""
     from .ptouch.code128 import code128_modules
     if not data:
         raise BarcodeError("Tom strekkode")

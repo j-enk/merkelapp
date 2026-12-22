@@ -18,7 +18,12 @@ import time
 import webbrowser
 
 
+ANY = ("0.0.0.0", "::")                 # listen on all addresses
+WS_MAX = 64 * 1024 * 1024               # bytes in one WebSocket message: a print job holds the row and its pictures
+
+
 def _token(given: str | None) -> str:
+    """The access token: the one given, else the stored one, else a new one (readable by this user only)."""
     from .store import private_data_dir
     if given:
         return given
@@ -33,6 +38,7 @@ def _token(given: str | None) -> str:
 
 
 def open_window(url: str) -> None:
+    """The app in a window of its own (Chrome, Chromium or Edge), else in the default browser."""
     for exe in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge"):
         path = shutil.which(exe)
         if path:
@@ -43,12 +49,22 @@ def open_window(url: str) -> None:
 
 
 def _port_in_use(host: str, port: int) -> bool:
-    with socket.socket() as s:
-        s.settimeout(0.3)
-        return s.connect_ex(("127.0.0.1" if host in ("0.0.0.0", "::") else host, port)) == 0
+    """Does something answer on the port already? Then it is taken to be Merkelapp (second start from the menu)."""
+    try:
+        socket.create_connection(("127.0.0.1" if host in ANY else host, port), timeout=0.3).close()
+        return True
+    except OSError:
+        return False
+
+
+def _app_url(host: str, port: int) -> str:
+    """The address on this computer. A server bound to one network address does not answer on 127.0.0.1."""
+    host = "127.0.0.1" if host in ANY or host == "localhost" else host
+    return f"http://[{host}]:{port}/" if ":" in host else f"http://{host}:{port}/"
 
 
 def main(argv=None) -> int:
+    """Command line entry point. Returns the exit code."""
     ap = argparse.ArgumentParser(prog="merkelapp", description="Label maker for Brother P-touch (web interface)")
     ap.add_argument("--host", default=os.environ.get("MERKELAPP_HOST", "127.0.0.1"),
                     help="0.0.0.0 = reachable on the network (token required)")
@@ -58,7 +74,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     local = args.host in ("127.0.0.1", "localhost", "::1")
-    url = f"http://127.0.0.1:{args.port}/"
+    url = _app_url(args.host, args.port)
     if _port_in_use(args.host, args.port):
         print(f"Merkelapp kjører allerede: {url}")       # second start: just open the window
         if args.open:
@@ -70,16 +86,20 @@ def main(argv=None) -> int:
     token = None if local else _token(args.token)
     app = create_app(token=token)
     if token:
-        ip = _lan_ip()
-        print(f"Merkelapp på nettet: http://{ip}:{args.port}/?token={token}")
-    print(f"Merkelapp: {url}")
+        net = _app_url(_lan_ip() if args.host in ANY else args.host, args.port)
+        print(f"Merkelapp på nettet: {net}?token={token}")
+        if args.host not in ANY:                            # reached by its network address: needs the token here too
+            url = f"{net}?token={token}"
+    if local or args.host in ANY:
+        print(f"Merkelapp: {url}")
     if args.open:
         threading.Thread(target=lambda: (time.sleep(0.8), open_window(url)), daemon=True).start()
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning", ws_max_size=WS_MAX)
     return 0
 
 
 def _lan_ip() -> str:
+    """This computer's address on the network (no packet is sent: connect() on UDP only picks the interface)."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("192.0.2.1", 9))

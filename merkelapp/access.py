@@ -23,10 +23,11 @@ FORWARDED = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip")
 
 
 class BodyTooLarge(Exception):
-    pass
+    """Raised inside the app while it reads a request body above the limit."""
 
 
 def _loopback(host: Optional[str]) -> bool:
+    """Is this an address of the computer itself? ("testclient" is Starlette's test client.)"""
     try:
         return host is not None and ipaddress.ip_address(host).is_loopback
     except ValueError:
@@ -34,6 +35,7 @@ def _loopback(host: Optional[str]) -> bool:
 
 
 def _host_name(host: str) -> Optional[str]:
+    """Host header without the port; None when it is malformed."""
     try:
         return urlsplit("//" + host).hostname
     except ValueError:
@@ -41,6 +43,7 @@ def _host_name(host: str) -> Optional[str]:
 
 
 def is_local(conn: HTTPConnection) -> bool:
+    """Sent from this computer, to a local address, and not passed on by a proxy or tunnel."""
     return (_loopback(conn.client.host if conn.client else None) and _loopback(_host_name(conn.headers.get("host", "")))
             and not any(h in conn.headers for h in FORWARDED))
 
@@ -57,10 +60,13 @@ def same_origin(conn: HTTPConnection) -> bool:
 
 
 def _equal(a: str, b: str) -> bool:
+    """Compare without telling by the time it takes how much was right."""
     return hmac.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
 
 
 def security_headers(host: str) -> dict[str, str]:
+    """Headers for every answer. The content security policy is the second wall after the escaping in doc.js: script
+    that gets into a label is not run."""
     # 'self' does not cover WebSockets in older Safari: name the address too
     ws = f" ws://{host} wss://{host}" if re.fullmatch(r"[A-Za-z0-9.\-]+(:\d+)?|\[[0-9A-Fa-f:.]+\](:\d+)?", host) else ""
     return {
@@ -76,10 +82,13 @@ def security_headers(host: str) -> dict[str, str]:
 
 
 class AccessMiddleware:
+    """ASGI middleware around the whole app. Rules: see the top of this file."""
+
     def __init__(self, app, token: Optional[str] = None, max_body: int = MAX_BODY):
         self.app, self.token, self.max_body = app, token, max_body
 
     def _refusal(self, conn: HTTPConnection) -> Optional[Response]:
+        """The answer that ends the request here (refused, or the redirect that sets the cookie); None = let it in."""
         if not same_origin(conn):
             return Response("Merkelapp: forespørsler fra andre nettsteder er ikke tillatt.", status_code=403)
         if is_local(conn):

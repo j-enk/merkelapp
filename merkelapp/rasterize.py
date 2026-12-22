@@ -26,7 +26,7 @@ MAX_IMAGE_PIXELS = 25_000_000   # a picture inside a label
 
 
 class RenderError(ValueError):
-    pass
+    """The SVG is refused or cannot be drawn."""
 
 
 @lru_cache(maxsize=1)
@@ -43,6 +43,7 @@ def extra_fonts() -> list[str]:
 
 
 def svg_families(svg: str) -> set[str]:
+    """The font families named in the SVG."""
     return {f.strip().strip("'\"") for f in re.findall(r'font-family="([^"]+)"', svg)}
 
 
@@ -72,6 +73,7 @@ def system_font_files(svg: str) -> tuple[list[str], list[str]]:
 
 
 def svg_length(svg: str) -> float:
+    """Length of the label in mm, from the viewBox. RenderError above MAX_LENGTH: the image would fill the memory."""
     m = re.search(r'viewBox\s*=\s*"\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)', svg)
     if not m:
         raise RenderError("SVG without viewBox")
@@ -99,6 +101,7 @@ def check_svg(svg: str) -> None:
 
 
 def _check_embedded_image(href: str) -> None:
+    """RenderError unless href is a picture in base64 with a sane number of pixels."""
     m = re.match(r"data:image/(png|jpeg|gif|webp);base64,", href)
     if not m:
         raise RenderError("Bilder må ligge inne i etiketten (PNG, JPEG, GIF eller WebP).")
@@ -112,7 +115,7 @@ def _check_embedded_image(href: str) -> None:
         raise RenderError("Bildet er for stort.")
 
 
-def render_svg(svg: str, tape: int, mode: str = "1") -> Image.Image:
+def render_svg(svg: str, tape: int) -> Image.Image:
     """The label as print image: height = whole tape at 180 dpi, width from the viewBox length (mm)."""
     import resvg_py
     info = tape_info(tape)
@@ -127,8 +130,6 @@ def render_svg(svg: str, tape: int, mode: str = "1") -> Image.Image:
     img = Image.open(io.BytesIO(bytes(png)))
     bg = Image.new("RGBA", img.size, "white")
     gray = Image.alpha_composite(bg, img.convert("RGBA")).convert("L")
-    if mode == "L":
-        return gray
     return gray.point(lambda v: 255 if v >= THRESHOLD else 0).convert("1")
 
 
@@ -164,6 +165,7 @@ def pieces(svgs: Sequence[str], cuts: Sequence[bool], tape: int) -> list[Image.I
 
 
 def png_bytes(img: Image.Image) -> bytes:
+    """The print image as PNG file."""
     buf = io.BytesIO()
     img.convert("L").save(buf, "PNG", optimize=True)
     return buf.getvalue()

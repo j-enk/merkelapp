@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import struct
 from functools import lru_cache
+from pathlib import Path
 
 IGNORABLE = {0xFE0E, 0xFE0F, 0x200D} | set(range(0x1F3FB, 0x1F400))   # variation selectors, joiner, skin tones
 
 
 def cmap_codepoints(path: str) -> set[int]:
-    data = open(path, "rb").read()
+    """All characters in the font's cmap table (formats 4 and 12, which cover every font made this century)."""
+    data = Path(path).read_bytes()
     n = struct.unpack(">H", data[4:6])[0]
     tables = {data[12 + 16 * i:16 + 16 * i]: struct.unpack(">II", data[20 + 16 * i:28 + 16 * i]) for i in range(n)}
     off, _len = tables[b"cmap"]
@@ -39,11 +41,13 @@ def cmap_codepoints(path: str) -> set[int]:
 
 @lru_cache(maxsize=None)
 def emoji_codepoints() -> frozenset[int]:
+    """The characters of the bundled Noto Emoji."""
     from .rasterize import extra_fonts
     files = [f for f in extra_fonts() if "NotoEmoji" in f]
     return frozenset(cmap_codepoints(files[0])) if files else frozenset()
 
 
 def printable_symbol(char: str) -> bool:
+    """Can this symbol be printed in black and white?"""
     cps = emoji_codepoints()
     return bool(cps) and all(ord(c) in cps for c in char if ord(c) not in IGNORABLE)
