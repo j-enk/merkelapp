@@ -40,5 +40,5 @@ def code128(data: str) -> dict:
     try:
         mods = code128_modules(data)
     except ValueError as e:
-        raise BarcodeError(f"Code 128 kan ikke kode «{data}»: {e}") from e
+        raise BarcodeError("Strekkoden kan bare ha tall, engelske bokstaver og vanlige tegn, ikke æ, ø og å. Bruk en QR-kode i stedet.") from e
     return {"kind": "code128", "modules": "".join("1" if b else "0" for b in mods)}

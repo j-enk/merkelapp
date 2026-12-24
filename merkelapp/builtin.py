@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from . import icons
 from .tapes import tape_info
 
 
@@ -23,12 +24,29 @@ def _qr(data, x, tape):
             "data": data}
 
 
+def _icon(ref, tape):
+    """An icon at the start of the label, as high as the tape allows."""
+    t = tape_info(tape)
+    i = icons.get(ref)
+    return {"id": "i2", "type": "icon", "x": 2, "y": t["margin"], "w": t["printable"], "h": t["printable"], "weight": 2,
+            "ref": ref, "nodes": i["nodes"], "stroke": i["stroke"]}
+
+
+def _two_lines(first, second, x, tape):
+    """A text with a bold first line."""
+    return {**_text(f"{first}\n{second}", x, tape), "runs": [{"text": first, "bold": True}, {"text": f"\n{second}"}]}
+
+
 def _doc(tape, *items, length=None):
     """A document with one label."""
     return {"tape": tape, "segments": [{"length": length, "items": list(items)}], "cuts": []}
 
 
+# {…} is a field: the app, the command line and Claude ask for its value
 OWN = [
+    ("skrue-12", "Skrue", 12, lambda: _doc(12, _icon("mdi:screw-flat-top", 12), _two_lines("{mål}", "{type}", 13, 12))),
+    ("gjengetapp-12", "Gjengetapp", 12, lambda: _doc(12, _icon("mdi:screw-lag", 12), _two_lines("{gjenge}", "Bor {bor} mm", 13, 12))),
+    ("verktoy-12", "Verktøy", 12, lambda: _doc(12, _icon("mdi:tools", 12), _text("{navn}", 13, 12, bold=True))),
     ("kabel-12", "Kabelmerke", 12, lambda: _doc(12, _text("Ruter", 2, 12, bold=True))),
     ("hylle-qr-24", "Hylle med QR-kode", 24,
      lambda: _doc(24, _qr("https://", 2, 24), _text("Hylle A\nVerktøy", 20, 24, bold=True))),

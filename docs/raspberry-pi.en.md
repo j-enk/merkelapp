@@ -49,7 +49,7 @@ python3 -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-The last step downloads a few prebuilt packages (`resvg-py`, `zxing-cpp`, `Pillow`). On a Pi 3 it can take a few
+The last step downloads a few prebuilt packages (`resvg-py`, `zxing-cpp`, `Pillow` and more). On a Pi 3 it can take a few
 minutes.
 
 > If `pip` starts compiling and fails: check that the OS is 64-bit (`uname -m` should say `aarch64`). There are no
@@ -134,6 +134,10 @@ command replaces the whole `Caddyfile`; if you already use Caddy for something e
 ## 7. Shortcut on the phone
 
 Open `http://skrivere.local:8765/` in Chrome (Android) or Safari (iPhone) and choose "Add to Home Screen".
+
+## 8. Command line and Claude (optional)
+
+Print from the command line on another PC, or ask Claude to make the labels: see [claude.en.md](claude.en.md).
 
 ## Updating
 
@@ -340,4 +344,4 @@ to the Pi with USB, `sudo lpinfo -v` shows the address for `-v`.
 - The nightly update on an actual Pi. The script was tried on a Linux machine with a stand-in for `systemctl`.
 - Printing to an actual CLP-325W. The driver name comes from Ubuntu's package for 64-bit ARM.
 
-Checked: `resvg-py` and `zxing-cpp` have prebuilt packages for 64-bit Pi (`aarch64`) on PyPI.
+Checked: `resvg-py`, `zxing-cpp`, `quickjs-ng` and `uharfbuzz` have prebuilt packages for 64-bit Pi (`aarch64`) on PyPI.

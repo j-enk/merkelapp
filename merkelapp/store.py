@@ -44,6 +44,7 @@ def private_data_dir() -> Path:
 def _write_json(path: Path, data: dict) -> None:
     """Replace `path` in one step."""
     tmp = path.with_name(path.name + ".tmp")            # not *.json: a left-over is never read as an entry
+    tmp.touch(mode=0o600)
     tmp.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
     os.replace(tmp, path)
 

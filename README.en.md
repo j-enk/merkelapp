@@ -56,6 +56,10 @@ On a phone everything is arranged for the thumb. History and templates are behin
 - **Fonts:** every font installed on the machine the server runs on, plus fonts from Google Fonts. Add Google fonts
   with «Flere fonter …» (in the font list or the right-click menu). They are stored in
   `~/.local/share/merkelapp/fonts`, and both screen and print use them right away.
+- **Templates with fields:** pick «Skrue» (screw), fill in size and type, and the label is done. Make your own by writing
+  fields such as `{name}` on a label and saving it as a template.
+- **Command line and Claude:** `merkelapp print --template skrue --set mål=4×30 --set type=Woodscrew` from any PC in the
+  house, or ask Claude to do it (MCP). See **[docs/claude.en.md](docs/claude.en.md)**.
 - **History and templates:** everything you print is saved and can be opened and printed again. Old P-touch Editor
   files (`.lbx`) can be imported.
 
@@ -102,6 +106,11 @@ gives USB access without a logged-in user (group `plugdev`).
 | `merkelapp/rasterize.py` | SVG → 180 dpi black/white (resvg), joining labels that are not cut |
 | `merkelapp/checks.py` | print check |
 | `merkelapp/barcodes.py` | QR and Code 128 modules (same codes on screen and paper) |
+| `merkelapp/engine.py`, `engine.js` | makes labels without a browser: runs `doc.js` and `bulk.js` on the server (QuickJS, HarfBuzz) |
+| `merkelapp/labels.py` | make, show and print for programs; only what was made and shown can be printed |
+| `merkelapp/keys.py` | keys for programs, and the rules Claude gets |
+| `merkelapp/cli.py` | the command line, also a bridge to MCP for Claude Desktop |
+| `merkelapp/mcp_server.py` | MCP at `/mcp` (the extra `merkelapp[mcp]`) |
 | `merkelapp/store.py` | history and templates (`~/.local/share/merkelapp`) |
 | `merkelapp/ptouch/` | the printer engine: tape table, status and raster over USB, fonts, Code 128, `.lbx` (from Etikettor) |
 | `merkelapp/convert.py` | `.lbx` → Merkelapp document (the document format is described here) |

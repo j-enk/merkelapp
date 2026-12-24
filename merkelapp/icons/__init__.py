@@ -45,6 +45,8 @@ NO = {
     "lagring": "harddisk database storage", "disk": "harddisk", "minne": "memory", "usb": "usb", "hdmi": "hdmi",
     "bluetooth": "bluetooth", "antenne": "antenna", "sensor": "motion-sensor sensor", "bevegelse": "motion",
     "solcelle": "solar-panel", "elbil": "ev-station car-electric", "lading": "ev-station battery-charging",
+    "skrue": "screw", "treskrue": "screw-flat-top", "bolt": "screw-lag bolt", "mutter": "nut", "spiker": "nail",
+    "gjengetapp": "screw-lag", "gjenge": "screw", "bor": "drill", "drill": "drill", "sag": "saw", "tang": "pliers",
     "måler": "meter gauge", "gass": "gas", "olje": "oil", "jord": "earth ground", "rør": "pipe",
 }
 

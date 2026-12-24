@@ -14,6 +14,15 @@ REST (JSON unless noted):
     POST /api/import  (file .lbx)      -> document
     GET/DELETE /api/history[/<id>], GET /api/history/<id>/png
     GET/POST/DELETE /api/templates[/<id>]
+    GET/POST /api/keys, PATCH/DELETE /api/keys/<id>, PUT /api/keys/rules     keys for programs (keys.py)
+
+For programs, with a key (labels.py; used by cli.py):
+    GET  /api/status                   the printer, asked now
+    GET  /api/templates/fields         templates and the fields to fill in, without documents
+    POST /api/labels  {labels: [{text, qr, barcode, icon} | {values}], template | history, tape}  -> {id, findings, …}
+    GET  /api/labels/<id>              the document; GET /api/labels/<id>/png the picture
+    POST /api/labels/<id>/print  {copies, again, force}  -> {message}
+    /mcp                               the same for Claude (mcp_server.py), when the MCP SDK is installed
 
 WebSocket /ws (both ways):
     server -> {"type": "status", "status": {...}}            on connect and whenever it changes
@@ -33,11 +42,11 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, barcodes, checks, rasterize, store
+from . import __version__, barcodes, checks, keys, labels, mcp_server, rasterize, store
 from .access import AccessMiddleware
 from .printer import PrinterService
 from .tapes import all_tapes
@@ -58,12 +67,21 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
     async def lifespan(app):
         if start_polling:
             app.state.printer.start()
-        yield
+        if mcp:
+            async with mcp.session_manager.run():
+                yield
+        else:
+            yield
         app.state.printer.stop()
 
     app = FastAPI(title="Merkelapp", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.state.printer = printer or PrinterService()
+    app.state.drafts = labels.Drafts()
+    mcp = None
+    if mcp_server.available():
+        mcp, routes = mcp_server.build(app)
+        app.router.routes.extend(routes)
 
     # ---- access (local address or token, no other web sites), security headers, size limit
     app.add_middleware(AccessMiddleware, token=token)
@@ -238,6 +256,76 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
             raise HTTPException(404)
         return {"ok": True}
 
+    # ---- labels for programs
+    @app.get("/api/status")
+    def status():
+        return app.state.printer.poll()
+
+    @app.get("/api/templates/fields")
+    def template_fields():
+        return labels.template_list()
+
+    @app.post("/api/labels")
+    def labels_make(body: dict):
+        try:
+            return app.state.drafts.make(body, app.state.printer.status)
+        except ValueError as e:                     # LabelError, RenderError
+            raise HTTPException(422, str(e))
+
+    def draft(did: str) -> dict:
+        try:
+            return app.state.drafts.get(did)
+        except KeyError:
+            raise HTTPException(404, "Fant ikke etiketten. Den kan være for gammel: lag den på nytt.")
+
+    @app.get("/api/labels/{did}")
+    def labels_doc(did: str):
+        return draft(did)["doc"]
+
+    @app.get("/api/labels/{did}/png")
+    def labels_png(did: str):
+        return Response(rasterize.png_bytes(labels.sheet(draft(did)["images"])), media_type="image/png")
+
+    @app.post("/api/labels/{did}/print")
+    def labels_print(did: str, body: dict, request: Request):
+        key = getattr(request.state, "key", None)            # None = from this computer or a signed-in browser
+        if key and not key["print"]:
+            raise HTTPException(403, "Nøkkelen har ikke lov til å skrive ut.")
+        try:
+            msg = app.state.drafts.print(did, app.state.printer, int(body.get("copies", 1)), bool(body.get("again")), bool(body.get("force")))
+        except (ValueError, TypeError, RuntimeError) as e:
+            raise HTTPException(409, str(e))
+        return {"message": msg}
+
+    # ---- keys (the app only: a key does not open these)
+    @app.get("/api/keys")
+    def keys_list():
+        return {**keys.listing(), "mcp": mcp is not None}
+
+    @app.post("/api/keys")
+    def keys_create(body: dict):
+        try:
+            return keys.create(str(body.get("name", "")), bool(body.get("print")))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+
+    @app.put("/api/keys/rules")
+    def keys_rules(body: dict):
+        keys.set_rules(str(body.get("rules", "")))
+        return {"ok": True}
+
+    @app.patch("/api/keys/{kid}")
+    def keys_print(kid: str, body: dict):
+        try:
+            return keys.set_print(kid, bool(body.get("print")))
+        except KeyError:
+            raise HTTPException(404)
+
+    @app.delete("/api/keys/{kid}")
+    def keys_delete(kid: str):
+        keys.delete(kid)
+        return {"ok": True}
+
     # ---- live channel
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
@@ -277,28 +365,12 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
 
 
 async def _print(pr: PrinterService, msg: dict, queue: asyncio.Queue) -> None:
-    """One print job from the live channel: render, print, write the history. The answer goes to `queue`.
-
-    When the label is out of the printer the job is done: trouble with the history afterwards is mentioned in the
-    message, but is not an error (the user would print the label once more)."""
+    """One print job from the live channel. The answer goes to `queue`."""
     job = str(msg.get("job", ""))
     try:
-        tape = int(msg["tape"])
-        st = pr.status
-        if st.get("connected") and st.get("tape") and st["tape"] != tape:
-            raise RuntimeError(f"Skriveren har {st['tape']} mm tape, etiketten er laget for {tape} mm.")
         copies = max(1, min(200, int(msg.get("copies", 1))))
-        pieces = await asyncio.to_thread(rasterize.pieces, msg["segments"], msg.get("cuts", []), tape)
-        result = await asyncio.to_thread(pr.print_images, tape, pieces, copies, bool(msg.get("chain")),
-                                         bool(msg.get("mirror")), job)
-        if msg.get("doc"):
-            try:
-                await asyncio.to_thread(lambda: store.record(msg["doc"], rasterize.png_bytes(rasterize.join(pieces)), copies))
-            except Exception:
-                log.exception("history")
-                result += " Den ble ikke lagret i historikken."
+        result = await asyncio.to_thread(labels.run_print, pr, int(msg["tape"]), msg["segments"], msg.get("cuts", []), copies,
+                                         bool(msg.get("chain")), bool(msg.get("mirror")), job, msg.get("doc"))
         await queue.put({"type": "print_done", "job": job, "message": result})
     except Exception as e:
         await queue.put({"type": "print_error", "job": job, "message": str(e) or type(e).__name__})
-
-

@@ -221,6 +221,17 @@ input[type=number] { width: 70px; }
   border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 .bulk-msg { display: flex; align-items: center; gap: 6px; }
 .bulk-msg.error { color: var(--err); } .bulk-msg.warn { color: var(--warn); }
+.fill .bulk-body { gap: 12px; }
+.fill-show { display: grid; place-items: center; background: var(--stage); border-radius: var(--radius); padding: 18px; min-height: 100px; }
+.fill-show .thumb-svg { display: block; width: auto; height: 64px; max-width: 100%; }
+.fill-field { display: grid; gap: 4px; color: var(--muted); }
+.fill-field input { padding: 9px 10px; font-size: 16px; color: var(--text); }
+.keys textarea { width: 100%; resize: vertical; color: inherit; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; }
+.key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.key-new { display: grid; gap: 8px; padding: 12px; border-radius: var(--radius); background: var(--accent-soft); }
+.copy-line { display: grid; gap: 3px; min-width: 0; font-size: 13px; }
+.copy-line input { width: 100%; padding: 7px 8px; }
+.rules { display: grid; gap: 4px; }
 .bulk-list { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px; }
 
 /* Google Fonts picker */

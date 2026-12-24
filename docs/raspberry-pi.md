@@ -49,7 +49,7 @@ python3 -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-Det siste steget laster ned noen ferdigbygde pakker (`resvg-py`, `zxing-cpp`, `Pillow`). På en Pi 3 kan det ta noen
+Det siste steget laster ned noen ferdigbygde pakker (`resvg-py`, `zxing-cpp`, `Pillow` og flere). På en Pi 3 kan det ta noen
 minutter.
 
 > Hvis `pip` begynner å kompilere og feiler: sjekk at OS-et er 64-bits (`uname -m` skal gi `aarch64`). Det finnes
@@ -135,6 +135,10 @@ port 80 for hjemmenettet.
 ## 7. Snarvei på mobilen
 
 Åpne `http://skrivere.local:8765/` i Chrome (Android) eller Safari (iPhone) og velg «Legg til på startskjermen».
+
+## 8. Kommandolinje og Claude (valgfritt)
+
+Skriv ut fra kommandolinjen på en annen PC, eller be Claude lage etikettene: se [claude.md](claude.md).
 
 ## Oppdatere
 
@@ -339,4 +343,4 @@ Er skriveren koblet til Pi-en med USB, finner du adressen til `-v` med `sudo lpi
 - Nattlig oppdatering på en faktisk Pi. Skriptet er prøvd på en Linux-maskin med etterlignet `systemctl`.
 - Utskrift til en faktisk CLP-325W. Drivernavnet er hentet fra Ubuntus pakke for 64-bits ARM.
 
-Sjekket: `resvg-py` og `zxing-cpp` har ferdige pakker for 64-bits Pi (`aarch64`) på PyPI.
+Sjekket: `resvg-py`, `zxing-cpp`, `quickjs-ng` og `uharfbuzz` har ferdige pakker for 64-bits Pi (`aarch64`) på PyPI.

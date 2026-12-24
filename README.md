@@ -54,6 +54,10 @@ På mobil er alt samlet for tommelen. Historikk og maler ligger bak klokka øver
 - **Fonter:** alle fonter som er installert på maskinen serveren kjører på, pluss fonter fra Google Fonts. Fonter
   fra Google legger du til med «Flere fonter …» (ved fontvalget eller i høyreklikkmenyen). De lagres i
   `~/.local/share/merkelapp/fonts`, og både skjermen og utskriften bruker dem med en gang.
+- **Maler med felt:** velg «Skrue», fyll inn mål og type, og etiketten er ferdig. Du lager dine egne ved å skrive felt
+  som `{navn}` på en etikett og lagre den som mal.
+- **Kommandolinje og Claude:** `merkelapp print --mal skrue --sett mål=4×30 --sett type=Treskrue` fra hvilken som helst PC
+  i huset, eller be Claude om det (MCP). Se **[docs/claude.md](docs/claude.md)**.
 - **Historikk og maler:** alt du skriver ut lagres og kan åpnes og skrives ut igjen. Gamle P-touch-filer (`.lbx`) kan
   importeres.
 
@@ -99,6 +103,11 @@ bruker gir `packaging/60-merkelapp-ptouch.rules` (gruppen `plugdev`).
 | `merkelapp/rasterize.py` | SVG → 180 dpi svart/hvitt (resvg), skjøting av etiketter som ikke klippes |
 | `merkelapp/checks.py` | utskriftskontroll |
 | `merkelapp/barcodes.py` | QR- og Code 128-moduler (samme koder på skjerm og papir) |
+| `merkelapp/engine.py`, `engine.js` | lager etiketter uten nettleser: kjører `doc.js` og `bulk.js` på serveren (QuickJS, HarfBuzz) |
+| `merkelapp/labels.py` | lag, vis og skriv ut for programmer; bare det som er laget og vist kan skrives ut |
+| `merkelapp/keys.py` | nøkler for programmer, og reglene Claude får |
+| `merkelapp/cli.py` | kommandolinjen, også bro til MCP for Claude Desktop |
+| `merkelapp/mcp_server.py` | MCP på `/mcp` (tilleggspakken `merkelapp[mcp]`) |
 | `merkelapp/store.py` | historikk og maler (`~/.local/share/merkelapp`) |
 | `merkelapp/ptouch/` | skrivermotoren: tapetabell, status og raster over USB, fonter, Code 128, `.lbx` (fra Etikettor) |
 | `merkelapp/convert.py` | `.lbx` → Merkelapp-dokument (dokumentformatet er beskrevet her) |

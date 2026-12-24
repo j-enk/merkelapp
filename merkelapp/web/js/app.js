@@ -5,7 +5,7 @@
 //   Inspector      settings of the selected element, or of the label when nothing is selected
 //   Row, Library   the row of labels at the top; history and templates at the left
 //   usePhone()     small screens get the same parts, arranged for a thumb; the look is at the end of style.css
-//   dialogs        PrintPreview, BulkDialog (bulk.js does the work), SymbolPicker, FontPicker; ContextMenu
+//   dialogs        PrintPreview, BulkDialog and FillDialog (bulk.js does the work), KeysDialog, SymbolPicker, FontPicker; ContextMenu
 //
 // How a change travels: change(fn) / changeDoc(fn) clone the newest document, let fn alter the clone, lay it out and store
 // it with setDoc (a step in the undo history, and the draft in localStorage). What follows from a change by itself, such as
@@ -884,6 +884,96 @@ function BulkDialog({ template, tape, colours: col, otherLength, rev, onUse, onC
     </div>`;
 }
 
+// ---------------------------------------------------------------- a template with fields
+
+const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Ask for the fields of a template. template: the label, already for the tape. onUse(label), onEdit(): use it with the fields in it. */
+function FillDialog({ title, template, tape, colours: col, rev, onUse, onEdit, onClose }) {
+  const fields = useMemo(() => B.fieldsOf(template), [template]);
+  const [values, setValues] = useState({});
+  const form = useRef(null);
+  useEffect(() => { form.current.querySelector('input')?.focus(); }, []);
+  const fill = names => B.makeLabels(template, tape, [names.map(f => values[f] || '')], names).segments[0];
+  const seg = useMemo(() => fill(fields.filter(f => values[f])), [template, tape, values, rev]);     // empty fields still show their name
+  const segs = [seg], bad = B.codeErrors(segs), pending = B.codesPending(segs), long = B.tooLong(segs);
+  const some = fields.some(f => (values[f] || '').trim());
+  const use = () => { if (some && !pending) onUse(fill(fields)); };
+  const enter = (e, i) => {                       // Enter: the next field, and after the last one the label
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const next = form.current.querySelectorAll('input')[i + 1];
+    if (next) next.focus(); else use();
+  };
+  return html`
+    <div class="modal-bg" onPointerDown=${onClose}>
+      <div class="modal fill" onPointerDown=${e => e.stopPropagation()} onKeyDown=${e => { e.stopPropagation(); if (e.key === 'Escape') onClose(); }}>
+        <div class="modal-head"><b>${title}</b><button class="btn icon-only" title="Lukk" onClick=${onClose}><${Icon} name="x"/></button></div>
+        <div class="bulk-body" ref=${form}>
+          <div class="fill-show"><${Svg} cls="thumb-svg" svg=${D.segmentSvg(seg, tape, { bg: col.bg, ink: col.ink })}
+            style=${{ aspectRatio: `${D.segLength(seg)} / ${D.TAPES[tape].width}` }}/></div>
+          ${fields.map((f, i) => html`<label class="fill-field" key=${f}><span>${capital(f)}</span>
+            <input name=${f} autocomplete="off" enterkeyhint=${i < fields.length - 1 ? 'next' : 'done'} value=${values[f] || ''}
+              onInput=${e => setValues({ ...values, [f]: e.target.value })} onKeyDown=${e => enter(e, i)}/></label>`)}
+          ${bad > 0 && html`<div class="bulk-msg warn"><${Icon} name="warn"/>Koden kan ikke lages av denne teksten.</div>`}
+          ${long > 0 && html`<div class="bulk-msg warn"><${Icon} name="warn"/>Teksten får ikke plass på den faste lengden.</div>`}
+        </div>
+        <div class="preview-actions">
+          <button class="btn" title="Sett inn malen med feltene i, for å endre utseendet eller fylle dem fra en liste" onClick=${onEdit}>Rediger malen</button>
+          <div class="spacer"></div>
+          <button class="btn primary" disabled=${!some || pending} onClick=${use}>Lag etikett</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+// ---------------------------------------------------------------- keys for Claude and the command line
+
+const selectAll = e => e.currentTarget.select();
+/** Text to copy. The clipboard cannot be written to over plain http, so the text is only selected. */
+const CopyLine = ({ caption, value }) => html`<label class="copy-line"><span>${caption}</span><input class="mono" readonly value=${value} onFocus=${selectAll} onClick=${selectAll}/></label>`;
+
+/** Make and delete keys, allow printing, and write the rules Claude gets. */
+function KeysDialog({ toast, onClose }) {
+  const [data, setData] = useState(null), [rules, setRules] = useState('');
+  const [name, setName] = useState(''), [may, setMay] = useState(false), [made, setMade] = useState(null);
+  const load = () => getJSON('/api/keys').then(d => { setData(d); return d; });
+  const attempt = p => p.catch(e => toast(e.message, 'error'));
+  useEffect(() => { attempt(load().then(d => setRules(d.rules))); }, []);
+  const create = () => attempt(postJSON('/api/keys', { name: name || 'Claude', print: may }).then(k => { setMade(k); setName(''); setMay(false); return load(); }));
+  const allow = (k, print) => attempt(postJSON('/api/keys/' + k.id, { print }, 'PATCH').then(load, e => { load(); throw e; }));
+  const remove = k => { if (confirm(`Slette nøkkelen «${k.name}»? Den slutter å virke med en gang.`)) attempt(del('/api/keys/' + k.id).then(() => { if (made?.id === k.id) setMade(null); return load(); })); };
+  const saveRules = () => attempt(postJSON('/api/keys/rules', { rules }, 'PUT').then(() => { toast('Reglene er lagret.', 'ok'); return load(); }));
+  return html`
+    <div class="modal-bg" onPointerDown=${onClose}>
+      <div class="modal wide keys" onPointerDown=${e => e.stopPropagation()} onKeyDown=${e => { e.stopPropagation(); if (e.key === 'Escape') onClose(); }}>
+        <div class="modal-head"><b>Claude og kommandolinje</b><button class="btn icon-only" title="Lukk" onClick=${onClose}><${Icon} name="x"/></button></div>
+        ${data && html`<div class="bulk-body">
+          <div class="hint">Med en nøkkel kan Claude eller kommandoen <code>merkelapp</code> på en annen maskin lage etiketter her. Uten «Kan skrive ut» kan de bare lage og vise dem.</div>
+          ${!data.mcp && html`<div class="bulk-msg warn"><${Icon} name="warn"/><span>Claude kan ikke koble til ennå: serveren mangler MCP. Installer med <code>pip install "merkelapp[mcp]"</code>.</span></div>`}
+          <div class="bulk-line">
+            <label class="field">Navn <input name="key-name" placeholder="Claude på PC-en" value=${name} onInput=${e => setName(e.target.value)} onKeyDown=${e => e.key === 'Enter' && create()}/></label>
+            <label class="check"><input type="checkbox" checked=${may} onChange=${e => setMay(e.target.checked)}/> Kan skrive ut</label>
+            <button class="btn" onClick=${create}>Lag nøkkel</button>
+          </div>
+          ${made && html`<div class="key-new">
+            <b>Nøkkelen vises bare nå. Kopier det du trenger:</b>
+            <${CopyLine} caption="Nøkkel" value=${made.key}/>
+            ${data.mcp && html`<${CopyLine} caption="Claude Code" value=${`claude mcp add --transport http merkelapp ${location.origin}/mcp --header "Authorization: Bearer ${made.key}"`}/>`}
+            <${CopyLine} caption="Kommandolinje (spør om nøkkelen)" value=${`merkelapp connect ${location.origin}`}/>
+          </div>`}
+          ${data.keys.map(k => html`<div class="key-row" key=${k.id}><b>${k.name}</b><small class="muted">${fmtTime(k.created)}</small><div class="spacer"></div>
+            <label class="check"><input type="checkbox" checked=${k.print} onChange=${e => allow(k, e.target.checked)}/> Kan skrive ut</label>
+            <button class="btn icon-only" title=${`Slett nøkkelen ${k.name}`} onClick=${() => remove(k)}><${Icon} name="trash"/></button></div>`)}
+          <label class="rules"><b>Faste regler for etikettene</b><span class="hint">Claude får disse hver gang, sammen med malene dine.</span>
+            <textarea rows="5" value=${rules} onInput=${e => setRules(e.target.value)}></textarea></label>
+          <div class="bulk-line"><button class="btn" disabled=${rules === data.rules} onClick=${saveRules}>Lagre reglene</button></div>
+          <div class="hint">Teksten og bildet av etiketter Claude lager, og titler fra historikken når Claude søker i den, sendes til Claude som en del av samtalen.</div>
+        </div>`}
+      </div>
+    </div>`;
+}
+
 // ---------------------------------------------------------------- row of labels
 
 /** exact: print images per label ("Som utskrift"), or null = drawn from the document. */
@@ -916,9 +1006,11 @@ function Row({ doc, cur, colours: col, exact, phone, onSelect, onCut, onAdd, onB
 // ---------------------------------------------------------------- library (history, templates)
 
 /** History and templates; on a phone a page of its own (open, onClose). The server searches the history (it can be long), templates are filtered here. */
-function Library({ open, onClose, tab, setTab, history, templates, search, setSearch, tape, colours: col, onOpen, onAppend, onReprint, onDelete, onTemplate, onDeleteTemplate }) {
+function Library({ open, onClose, tab, setTab, history, templates, search, setSearch, tape, rev, colours: col, onOpen, onAppend, onReprint, onDelete, onTemplate, onDeleteTemplate }) {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const tpl = templates.filter(t => words.every(w => t.title.toLowerCase().includes(w)));
+  // laid out here: the widths in the built-in templates are not known, and a font may have arrived
+  const drawn = useMemo(() => templates.filter(t => D.TAPES[t.doc.tape]).map(t => ({ ...t, label: D.layout(D.clone(t.doc.segments[0]), t.doc.tape) })), [templates, rev]);
+  const tpl = drawn.filter(t => words.every(w => t.title.toLowerCase().includes(w)));
   return html`
     <aside class=${'library' + (open ? ' open' : '')}>
       <div class="tabs">
@@ -940,8 +1032,8 @@ function Library({ open, onClose, tab, setTab, history, templates, search, setSe
           </div>`) : html`<p class="empty">${search ? 'Fant ingenting.' : 'Ingen utskrifter ennå. Alt du skriver ut havner her.'}</p>`)
         : tpl.map(t => html`
           <div class="entry" key=${t.id} onClick=${() => onTemplate(t)}>
-            <${Svg} cls="tpl-svg" svg=${D.segmentSvg(t.doc.segments[0], t.doc.tape, { bg: col.bg, ink: col.ink })}/>
-            <div class="meta"><b>${t.title}</b><small>${D.TAPES[t.tape]?.name || t.tape} mm${t.builtin ? '' : ' · egen'}</small></div>
+            <${Svg} cls="tpl-svg" svg=${D.segmentSvg(t.label, t.doc.tape, { bg: col.bg, ink: col.ink })}/>
+            <div class="meta"><b>${t.title}</b><small>${D.TAPES[t.tape]?.name || t.tape} mm${t.builtin ? '' : ' · egen'}${B.fieldsOf(t.doc.segments[0]).length ? ' · fylles ut' : ''}</small></div>
             ${!t.builtin && html`<div class="acts"><button title="Slett mal" onClick=${ev => { ev.stopPropagation(); onDeleteTemplate(t); }}><${Icon} name="trash"/></button></div>`}
           </div>`)}
       </div>
@@ -1026,6 +1118,8 @@ function App() {
   const [symbolFor, setSymbolFor] = useState(null);     // 'new' | item id
   const [rev, bump] = useState(0);                     // counts fonts and codes that have arrived
   const [bulk, setBulk] = useState(null);               // the label that "Flere etiketter" starts from
+  const [fill, setFill] = useState(null);               // the template whose fields are asked for
+  const [keysOpen, setKeysOpen] = useState(false);
   const undo = useRef({ stack: [], i: -1, key: null, at: 0 });     // documents as JSON; i = the current one
   const docRef = useRef(null);          // always the newest document (event handlers must not see old ones)
   const curRef = useRef(0);
@@ -1052,6 +1146,11 @@ function App() {
       const tape = saved?.tape && D.TAPES[saved.tape] ? saved.tape : (i.status?.tape || LS.get('lastTape', 12));
       const d = saved && D.TAPES[saved.tape] ? saved : D.newDoc(tape);
       setDoc(d, null, true);
+      const made = new URLSearchParams(location.search).get('etikett');       // the link Claude gives to its labels
+      if (made) {
+        window.history.replaceState(null, '', '/');
+        return getJSON('/api/labels/' + encodeURIComponent(made)).then(shown => { setDoc(shown); toast('Her er etikettene. Raden du hadde fra før får du tilbake med «Angre».', '', 6000); }, e => toast(e.message, 'error', 8000));
+      }
       setEditing(d.segments[0].items.find(x => x.type === 'text' && !x.text)?.id || null);
     }).catch(e => toast('Får ikke kontakt med serveren: ' + e.message, 'error', 8000));
     reloadFonts();
@@ -1190,8 +1289,8 @@ function App() {
   }, []);
   // phone: the settings of the text while it is written, not those of the label
   useEffect(() => { if (phone && editing && !sel) setSel(editing); }, [phone, editing, sel]);
-  const dialogOpen = !!(preview || bulk || symbolFor || fontPicker || (phone && libOpen));
-  const closeDialogs = () => { setPreview(false); setBulk(null); setSymbolFor(null); setFontPicker(null); setLibOpen(false); };
+  const dialogOpen = !!(preview || bulk || fill || keysOpen || symbolFor || fontPicker || (phone && libOpen));
+  const closeDialogs = () => { setPreview(false); setBulk(null); setFill(null); setKeysOpen(false); setSymbolFor(null); setFontPicker(null); setLibOpen(false); };
   {
     const onKey = e => {
       if (dialogOpen) {                             // the label behind it must not get the keys
@@ -1233,6 +1332,7 @@ function App() {
     keyRef.current = onKey; pasteRef.current = onPaste;
   }
 
+  const fillLabel = useMemo(() => (fill && doc ? templateLabel(fill) : null), [fill, doc?.tape]);
   if (!doc || !info) return html`<div class="loading">Merkelapp …</div><${Toasts} toasts=${toasts}/>`;
 
   const seg = doc.segments[cur] || doc.segments[0];
@@ -1369,10 +1469,20 @@ function App() {
   async function openHistory(e, append = false) {
     try { const full = await getJSON('/api/history/' + e.id); openDoc(full.doc, append); } catch (err) { toast(err.message, 'error'); }
   }
-  function useTemplate(t) {
+  // the label of a template, for the tape that is used now
+  function templateLabel(t) {
     const s = D.clone(t.doc);
     if (s.tape !== doc.tape) D.convertTape(s, doc.tape);
-    const segIn = s.segments[0]; segIn.items.forEach(it => { it.id = D.uid(); });
+    return s.segments[0];
+  }
+  function useTemplate(t) {
+    const label = templateLabel(t);
+    if (!B.fieldsOf(label).length) return insertTemplate(t, label);
+    openKeyboard(); setEditing(null); setFill(t);
+  }
+  function insertTemplate(t, segIn) {
+    setFill(null);
+    segIn.items.forEach(it => { it.id = D.uid(); });
     if (D.isEmpty(seg)) { changeDoc(dd => { dd.segments[cur] = segIn; }); setSel(null); setEditing(null); }
     else addSegment(segIn);
     toast(`Mal: ${t.title}`);
@@ -1500,6 +1610,7 @@ function App() {
             <button onClick=${() => { setMenu(null); setEditing(null); setPreview(true); }}>Forhåndsvisning …</button>
             <button onClick=${exportPng}>Last ned som bilde (PNG)</button>
             <button onClick=${saveTemplate}>Lagre som mal …</button>
+            <button onClick=${() => { setMenu(null); setEditing(null); setKeysOpen(true); }}>Claude og kommandolinje …</button>
           </div>`}
         </div>
       </header>
@@ -1508,7 +1619,7 @@ function App() {
       <div class="body">
         <${Library} open=${phone && libOpen} onClose=${() => setLibOpen(false)}
           tab=${tab} setTab=${setTab} history=${history} templates=${templates} search=${search} setSearch=${setSearch}
-          tape=${doc.tape} colours=${col} onOpen=${lib(e => openHistory(e))} onAppend=${lib(e => openHistory(e, true))} onReprint=${lib(reprint)}
+          tape=${doc.tape} rev=${rev} colours=${col} onOpen=${lib(e => openHistory(e))} onAppend=${lib(e => openHistory(e, true))} onReprint=${lib(reprint)}
           onDelete=${e => remove('/api/history/' + e.id)} onTemplate=${lib(useTemplate)}
           onDeleteTemplate=${t => { if (confirm(`Slette malen «${t.title}»?`)) remove('/api/templates/' + t.id); }}/>
 
@@ -1585,6 +1696,9 @@ function App() {
       }}/>`}
       ${bulk && html`<${BulkDialog} template=${bulk} tape=${doc.tape} colours=${col} rev=${rev} onUse=${useBulk} onClose=${() => setBulk(null)}
         otherLength=${doc.segments.reduce((a, s, i) => a + (i === cur ? 0 : D.segLength(s)), 0)}/>`}
+      ${fill && html`<${FillDialog} key=${fill.id + doc.tape} title=${fill.title} template=${fillLabel} tape=${doc.tape} colours=${col} rev=${rev}
+        onUse=${s => insertTemplate(fill, s)} onEdit=${() => insertTemplate(fill, templateLabel(fill))} onClose=${() => setFill(null)}/>`}
+      ${keysOpen && html`<${KeysDialog} toast=${toast} onClose=${() => setKeysOpen(false)}/>`}
       ${preview && html`<${PrintPreview} doc=${doc} urls=${exactPngs} colours=${col} copies=${copies} mirror=${mirror} chain=${chain}
         findings=${allFindings} printing=${printing} onClose=${() => setPreview(false)} onPrint=${() => doPrint(null, true)}/>`}
       ${ctx && seg.items.some(i => i.id === ctx.id) && html`<${ContextMenu} key=${ctx.id + ctx.x + ',' + ctx.y} ctx=${ctx}

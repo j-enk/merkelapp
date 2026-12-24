@@ -11,9 +11,9 @@ async function checked(r) {
 
 export async function getJSON(url) { return (await checked(await fetch(url))).json(); }
 
-/** POST JSON. Returns the JSON answer, or a Blob when the server sends something else (a picture). */
-export async function postJSON(url, body) {
-  const r = await checked(await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+/** POST (or PUT, PATCH) JSON. Returns the JSON answer, or a Blob when the server sends something else (a picture). */
+export async function postJSON(url, body, method = 'POST') {
+  const r = await checked(await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
   return r.headers.get('content-type')?.includes('json') ? r.json() : r.blob();
 }
 

@@ -33,9 +33,9 @@ def code128_values(data: str) -> list[int]:
     (Ziffernfolgen ab 4 am Anfang/Ende bzw. ab 6 in der Mitte). Andere Zeichen -> ValueError."""
     for ch in data:
         if not 32 <= ord(ch) <= 127:
-            raise ValueError(_("Code 128: character {char!r} cannot be encoded (ASCII 32..127 only)").format(char=ch))
+            raise ValueError(f"Code 128: character {ch!r} cannot be encoded (ASCII 32..127 only)")
     if not data:
-        raise ValueError(_("Code 128: empty data"))
+        raise ValueError("Code 128: empty data")
     vals: list[int] = []
     i = 0
     run = _digit_run(data, 0)

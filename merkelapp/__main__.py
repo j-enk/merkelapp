@@ -1,6 +1,7 @@
 """merkelapp [--host 0.0.0.0] [--port 8765] [--open] [--token TOKEN]
+merkelapp print | preview | templates | status | connect | mcp      see cli.py
 
-Starts the server. On this computer only (default) no token is needed; on the network (--host 0.0.0.0, e.g. on a
+Without a command it starts the server. On this computer only (default) no token is needed; on the network (--host 0.0.0.0, e.g. on a
 Raspberry Pi) a token is required: it is generated once, stored in the data folder and printed as a link.
 --open shows the app in its own browser window (Chrome/Chromium app mode, else the default browser).
 """
@@ -65,7 +66,12 @@ def _app_url(host: str, port: int) -> str:
 
 def main(argv=None) -> int:
     """Command line entry point. Returns the exit code."""
-    ap = argparse.ArgumentParser(prog="merkelapp", description="Label maker for Brother P-touch (web interface)")
+    from . import cli
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in cli.COMMANDS:
+        return cli.main(argv)
+    ap = argparse.ArgumentParser(prog="merkelapp", description="Label maker for Brother P-touch (web interface)",
+                                 epilog="Labels from the command line: merkelapp print --help (also: preview, templates, status, connect, mcp)")
     ap.add_argument("--host", default=os.environ.get("MERKELAPP_HOST", "127.0.0.1"),
                     help="0.0.0.0 = reachable on the network (token required)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("MERKELAPP_PORT", "8765")))

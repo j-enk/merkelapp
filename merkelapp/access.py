@@ -3,6 +3,8 @@
   - This computer needs no token, but only when the page was opened by a local address (127.0.0.1, localhost, ::1).
     A foreign host name that points to 127.0.0.1 (DNS rebinding), or a proxy/tunnel on this computer, is not "local".
   - Everything else needs the token (?token=… once, then a cookie). Without a token there is no network access.
+  - Programs send a key instead ("Authorization: Bearer …", see keys.py). It opens KEY_PATHS only, wherever it is sent
+    from. /mcp takes nothing but a key.
   - A request sent by another web site (Origin differs from Host) is always refused. Browsers do not apply the
     same-origin rule to WebSockets, so this check is what keeps other sites away from the printer.
 """
@@ -17,8 +19,11 @@ from urllib.parse import urlsplit
 from starlette.requests import HTTPConnection
 from starlette.responses import RedirectResponse, Response
 
+from . import keys
+
 COOKIE = "merkelapp_token"
 MAX_BODY = 32 * 1024 * 1024
+KEY_PATHS = re.compile(r"/mcp|/api/(status|labels(/.*)?|templates/fields)")      # what a key opens. Not the history
 FORWARDED = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip")
 
 
@@ -91,6 +96,16 @@ class AccessMiddleware:
         """The answer that ends the request here (refused, or the redirect that sets the cookie); None = let it in."""
         if not same_origin(conn):
             return Response("Merkelapp: forespørsler fra andre nettsteder er ikke tillatt.", status_code=403)
+        path, auth = conn.scope["path"], conn.headers.get("authorization")
+        if auth is not None or path == "/mcp":
+            kind, _, given = (auth or "").partition(" ")
+            key = keys.find(given.strip()) if kind.lower() == "bearer" and given.strip() else None
+            if key is None:
+                return Response("Merkelapp: nøkkelen mangler eller er slettet.", status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            if conn.scope["type"] != "http" or not KEY_PATHS.fullmatch(path):
+                return Response("Merkelapp: nøkkelen gjelder ikke for denne adressen.", status_code=403)
+            conn.state.key = key                        # for the endpoints: may it print?
+            return None
         if is_local(conn):
             return None
         if not self.token:
