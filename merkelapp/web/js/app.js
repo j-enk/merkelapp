@@ -960,7 +960,8 @@ function KeysDialog({ toast, onClose }) {
             <b>Nøkkelen vises bare nå. Kopier det du trenger:</b>
             <${CopyLine} caption="Nøkkel" value=${made.key}/>
             ${data.mcp && html`<${CopyLine} caption="Claude Code" value=${`claude mcp add --transport http merkelapp ${location.origin}/mcp --header "Authorization: Bearer ${made.key}"`}/>`}
-            <${CopyLine} caption="Kommandolinje (spør om nøkkelen)" value=${`merkelapp connect ${location.origin}`}/>
+            ${!/^(localhost|127\.|\[::1)/.test(location.hostname) && html`<${CopyLine} caption="Kommandolinje, installer (Mac og Linux)" value=${`mkdir -p ~/.local/bin && curl -fo ~/.local/bin/merkelapp ${location.origin}/cli && chmod +x ~/.local/bin/merkelapp`}/>`}
+            <${CopyLine} caption="Kommandolinje, koble til (spør om nøkkelen)" value=${`merkelapp connect ${location.origin}`}/>
           </div>`}
           ${data.keys.map(k => html`<div class="key-row" key=${k.id}><b>${k.name}</b><small class="muted">${fmtTime(k.created)}</small><div class="spacer"></div>
             <label class="check"><input type="checkbox" checked=${k.print} onChange=${e => allow(k, e.target.checked)}/> Kan skrive ut</label>

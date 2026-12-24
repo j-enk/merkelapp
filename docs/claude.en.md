@@ -24,12 +24,23 @@ The command line on another computer, and Claude, need a key. Make it in the app
 
 ## Command line
 
-On the computer that runs Merkelapp, `merkelapp print` works without a key. On another PC, install the program (here with
-[pipx](https://pipx.pypa.io)) and connect it once:
+On the computer that runs Merkelapp, `merkelapp print` works without a key (on the Pi: `~/dev/merkelapp/.venv/bin/merkelapp`).
+
+Another PC only needs Python and one small file, which the server gives out itself. Mac and Linux:
 
 ```sh
-pipx install git+https://github.com/j-enk/merkelapp.git
+mkdir -p ~/.local/bin && curl -fo ~/.local/bin/merkelapp http://skrivere.local:8765/cli && chmod +x ~/.local/bin/merkelapp
 merkelapp connect http://skrivere.local:8765        # asks for the key
+```
+
+If the PC does not find the command `merkelapp`, `~/.local/bin` is not in `PATH`: write `~/.local/bin/merkelapp` instead. If
+the PC has all of Merkelapp installed already, skip the first line, because it could overwrite it.
+
+Windows (with Python from python.org). Write `py merkelapp.py` where it says `merkelapp` below:
+
+```sh
+curl.exe -fo merkelapp.py http://skrivere.local:8765/cli
+py merkelapp.py connect http://skrivere.local:8765
 ```
 
 Then:
@@ -62,12 +73,14 @@ sudo systemctl restart merkelapp
 claude mcp add --transport http merkelapp http://skrivere.local:8765/mcp --header "Authorization: Bearer mk_…"
 ```
 
-**Claude Desktop** starts local programs. Install `merkelapp` on the PC and run `merkelapp connect` as above. Then put this
+**Claude Desktop** starts local programs. Fetch `merkelapp` to the PC and run `merkelapp connect` as above. Then put this
 in `claude_desktop_config.json` (Settings → Developer → Edit Config) and restart Claude:
 
 ```json
-{ "mcpServers": { "merkelapp": { "command": "merkelapp", "args": ["mcp"] } } }
+{ "mcpServers": { "merkelapp": { "command": "python3", "args": ["/Users/<name>/.local/bin/merkelapp", "mcp"] } } }
 ```
+
+Use the full path of the file. On Windows `command` is `py`, and the path for example `C:\\Users\\<name>\\merkelapp.py`.
 
 **claude.ai and Claude on the phone** do not work. They connect from the internet, and Merkelapp is on the home network only.
 

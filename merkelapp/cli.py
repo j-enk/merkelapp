@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """The command line: labels without the app, from any computer on the home network.
 
     merkelapp connect http://skrivere.local:8765          stores the address and a key (made in the app)
@@ -7,7 +8,8 @@
     merkelapp templates | status
     merkelapp mcp                                         for programs that only start local MCP servers (Claude Desktop)
 
-A thin client: the server lays out, checks and prints (labels.py). Only the standard library is used here.
+A thin client: the server lays out, checks and prints (labels.py). This file also works alone: the server gives it out at
+/cli, so another computer only needs Python (3.9 or newer). Therefore it uses the standard library only.
 
 Exit codes: 0 done, 1 no contact or an error, 2 wrong use, 3 the server refused (label not possible, or not printed).
 """
@@ -17,6 +19,7 @@ import argparse
 import getpass
 import json
 import os
+import socket
 import sys
 import urllib.error
 import urllib.request
@@ -82,7 +85,7 @@ class Server:
             if e.code == 401:
                 text = f"Trenger en nøkkel for {self.url}. Lag en i appen (menyen → Claude og kommandolinje) og kjør: merkelapp connect {self.url}"
             raise Problem(str(text) or f"Feil {e.code}", REFUSED if e.code in (403, 404, 409, 422) else FAILED) from e
-        except TimeoutError as e:
+        except (TimeoutError, socket.timeout) as e:         # two different ones before Python 3.10
             raise Problem("Serveren svarte ikke i tide. Se på skriveren før du prøver igjen.") from e
         except (OSError, ValueError) as e:
             raise Problem(f"Får ikke kontakt med {self.url} ({getattr(e, 'reason', e)}).") from e

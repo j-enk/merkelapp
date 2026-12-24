@@ -5,6 +5,7 @@
   - Everything else needs the token (?token=… once, then a cookie). Without a token there is no network access.
   - Programs send a key instead ("Authorization: Bearer …", see keys.py). It opens KEY_PATHS only, wherever it is sent
     from. /mcp takes nothing but a key.
+  - The command line program itself (/cli) may be fetched by anyone: it is public source code without secrets.
   - A request sent by another web site (Origin differs from Host) is always refused. Browsers do not apply the
     same-origin rule to WebSockets, so this check is what keeps other sites away from the printer.
 """
@@ -97,6 +98,8 @@ class AccessMiddleware:
         if not same_origin(conn):
             return Response("Merkelapp: forespørsler fra andre nettsteder er ikke tillatt.", status_code=403)
         path, auth = conn.scope["path"], conn.headers.get("authorization")
+        if path == "/cli" and conn.scope["type"] == "http":
+            return None
         if auth is not None or path == "/mcp":
             kind, _, given = (auth or "").partition(" ")
             key = keys.find(given.strip()) if kind.lower() == "bearer" and given.strip() else None

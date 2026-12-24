@@ -188,6 +188,12 @@ class KeyTest(Fresh):
         c = self.client(ip="127.0.0.1", host="127.0.0.1:8765")
         self.assertEqual(c.post("/mcp", json={}).status_code, 401)
 
+    def test_the_program_can_be_fetched_without_a_key(self):
+        r = self.client().get("/cli")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.text.startswith("#!/usr/bin/env python3"))
+        self.assertEqual(self.client().get("/cli/../api/keys").status_code, 401)
+
     def test_other_web_sites_are_refused_with_a_key_too(self):
         k = keys.create("PC", True)
         r = self.client(k["key"]).get("/api/status", headers={"Origin": "http://evil.test"})
@@ -241,6 +247,19 @@ class CliTest(unittest.TestCase):
             keys.set_print(k["id"], False)
             self.assertEqual(run("print", "x")[0], 3)
             self.assertEqual(len(s.state["jobs"]), 2)
+
+    def test_the_program_from_the_server_works_alone(self):
+        """Fetched from /cli and run without this project or its packages."""
+        import urllib.request
+        with Server(tape=12) as s, tempfile.TemporaryDirectory() as home:
+            f = Path(home) / "merkelapp"
+            f.write_bytes(urllib.request.urlopen(s.url + "cli").read())
+            f.chmod(0o755)
+            env = {"PATH": os.environ["PATH"], "HOME": home, "LANG": "C.UTF-8", "MERKELAPP_URL": s.url}
+            r = subprocess.run([str(f), "print", "Hylle Å1"], capture_output=True, text=True, env=env, cwd=home, timeout=60)
+            self.assertEqual((r.returncode, len(s.state["jobs"])), (0, 1), r.stderr)
+            r = subprocess.run([sys.executable, "-I", "-S", str(f), "status"], capture_output=True, text=True, env=env, timeout=60)     # -S: no packages
+            self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_stored_key_stays_with_its_server(self):
         from merkelapp import cli

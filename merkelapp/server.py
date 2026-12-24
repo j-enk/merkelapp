@@ -22,6 +22,7 @@ For programs, with a key (labels.py; used by cli.py):
     POST /api/labels  {labels: [{text, qr, barcode, icon} | {values}], template | history, tape}  -> {id, findings, …}
     GET  /api/labels/<id>              the document; GET /api/labels/<id>/png the picture
     POST /api/labels/<id>/print  {copies, again, force}  -> {message}
+    GET  /cli                          the command line program, one file (no key needed)
     /mcp                               the same for Claude (mcp_server.py), when the MCP SDK is installed
 
 WebSocket /ws (both ways):
@@ -257,6 +258,10 @@ def create_app(printer: Optional[PrinterService] = None, token: Optional[str] = 
         return {"ok": True}
 
     # ---- labels for programs
+    @app.get("/cli")
+    def cli_program():
+        return FileResponse(WEB.parent / "cli.py", media_type="text/x-python", filename="merkelapp.py", headers={"Cache-Control": "no-cache"})
+
     @app.get("/api/status")
     def status():
         return app.state.printer.poll()

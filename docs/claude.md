@@ -24,12 +24,23 @@ Kommandolinjen på en annen maskin, og Claude, trenger en nøkkel. Lag den i app
 
 ## Kommandolinje
 
-På maskinen Merkelapp kjører på, virker `merkelapp print` uten nøkkel. På en annen PC installerer du programmet (her
-med [pipx](https://pipx.pypa.io)) og kobler det til én gang:
+På maskinen Merkelapp kjører på, virker `merkelapp print` uten nøkkel (på Pi-en: `~/dev/merkelapp/.venv/bin/merkelapp`).
+
+På en annen PC trenger du bare Python og én liten fil, som serveren deler ut selv. Mac og Linux:
 
 ```sh
-pipx install git+https://github.com/j-enk/merkelapp.git
+mkdir -p ~/.local/bin && curl -fo ~/.local/bin/merkelapp http://skrivere.local:8765/cli && chmod +x ~/.local/bin/merkelapp
 merkelapp connect http://skrivere.local:8765        # spør om nøkkelen
+```
+
+Finner ikke PC-en kommandoen `merkelapp`, er ikke `~/.local/bin` i `PATH`: skriv `~/.local/bin/merkelapp` i stedet. Har PC-en
+hele Merkelapp installert fra før, hopp over den første linjen, for den kan overskrive den.
+
+Windows (med Python fra python.org). Skriv `py merkelapp.py` der det står `merkelapp` under:
+
+```sh
+curl.exe -fo merkelapp.py http://skrivere.local:8765/cli
+py merkelapp.py connect http://skrivere.local:8765
 ```
 
 Så:
@@ -62,12 +73,14 @@ sudo systemctl restart merkelapp
 claude mcp add --transport http merkelapp http://skrivere.local:8765/mcp --header "Authorization: Bearer mk_…"
 ```
 
-**Claude Desktop** starter lokale programmer. Installer `merkelapp` på PC-en og kjør `merkelapp connect` som over. Legg så
+**Claude Desktop** starter lokale programmer. Hent `merkelapp` til PC-en og kjør `merkelapp connect` som over. Legg så
 dette i `claude_desktop_config.json` (Settings → Developer → Edit Config) og start Claude på nytt:
 
 ```json
-{ "mcpServers": { "merkelapp": { "command": "merkelapp", "args": ["mcp"] } } }
+{ "mcpServers": { "merkelapp": { "command": "python3", "args": ["/Users/<navn>/.local/bin/merkelapp", "mcp"] } } }
 ```
+
+Bruk hele stien til filen. På Windows er `command` `py`, og stien for eksempel `C:\\Users\\<navn>\\merkelapp.py`.
 
 **claude.ai og Claude på mobilen** virker ikke. De kobler til fra internett, og Merkelapp er bare på hjemmenettet.
 
